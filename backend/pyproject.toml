@@ -3,6 +3,8 @@ name = "stray-control"
 version = "0.2.0"
 description = "Detect and remediate drift between an iructl config repo and live Iru tenants"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "deepdiff>=9.2.1",

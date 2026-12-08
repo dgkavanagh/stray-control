@@ -88,3 +88,7 @@ Exit codes: `0` = in sync, `1` = drift found, `2` = configuration error, `3` = s
 | `assignment_missing` | an `ensure_blueprints` entry is not assigned | `--preview push --id` |
 | `assignment_extra` | an assignment that isn't declared | flag only (iructl cannot unassign) |
 | `error` | could not be evaluated, e.g. an unknown Blueprint name | fix the repo |
+
+## License
+[MIT](LICENSE). Free to use, modify and redistribute, including commercially. Keep the copyright
+and licence notice.
