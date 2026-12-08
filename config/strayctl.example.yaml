@@ -1,15 +1,15 @@
-# Copy to orchestrator.yaml (or point IRU_ORCH_CONFIG at it).
-# Secrets are references only:  env:NAME | file:/path | keyring:service/user
+# Copy to strayctl.yaml (or point STRAYCTL_CONFIG at it).
+# Secrets are references only:  prompt:Label (hidden input) | env:NAME | file:/path | keyring:service/user
 mode: local                    # local | server  (server requires the oidc section)
 host: 127.0.0.1
 port: 8765
-database_url: sqlite:///./iru-orchestrator.db
-data_dir: ./.iru-orchestrator
+database_url: sqlite:///./stray-control.db
+data_dir: ./.stray-control
 # tool_map: ./my_tool_map.yaml     # optional override; default ships with the package
 
 # oidc:                        # server mode only
 #   issuer: https://login.example.com
-#   client_id: iru-orchestrator
+#   client_id: stray-control
 #   client_secret_ref: env:OIDC_CLIENT_SECRET
 #   roles_claim: groups
 #   role_map: {iru-viewers: viewer, iru-operators: operator, iru-admins: admin}

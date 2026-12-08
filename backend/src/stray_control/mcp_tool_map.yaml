@@ -1,6 +1,6 @@
-# Maps the orchestrator's logical read operations to Iru MCP tool names.
+# Maps Stray-Control's logical read operations to Iru MCP tool names.
 #
-# VERIFIED against the dev tenant on 2026-12-08 (iru-orch discover: tools.json + structure-only samples).
+# VERIFIED against the dev tenant on 2026-12-08 (strayctl discover: tools.json + structure-only samples).
 #  - Iru lists all 134 tools to every token; permissions are enforced per call (403 inside the envelope).
 #  - Library list tools return full content (mobileconfig, script bodies, app scripts + sha256),
 #    so the get_* tools are only a fallback and are normally never called.

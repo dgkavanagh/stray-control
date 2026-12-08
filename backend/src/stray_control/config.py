@@ -1,7 +1,7 @@
-"""Orchestrator configuration: run mode, tenants and secret references.
+"""Stray-Control configuration: run mode, tenants and secret references.
 
-Configuration is read from a YAML file (``orchestrator.yaml``) whose path comes from
-``IRU_ORCH_CONFIG``; ``IRU_ORCH_*`` environment variables override top-level keys.
+Configuration is read from a YAML file (``strayctl.yaml``) whose path comes from
+``STRAYCTL_CONFIG``; ``STRAYCTL_*`` environment variables override top-level keys.
 
 Secrets are never written in the config file itself. Each credential is a *reference*:
 
@@ -40,7 +40,7 @@ class ResourceType(StrEnum):
 
 
 class ConfigError(ValueError):
-    """The orchestrator configuration is missing or invalid."""
+    """The strayctl configuration is missing or invalid."""
 
 
 class SecretRefError(ValueError):
@@ -178,8 +178,8 @@ class Settings(BaseModel):
     mode: Mode = Mode.LOCAL
     host: str = "127.0.0.1"
     port: int = 8765
-    database_url: str = "sqlite:///./iru-orchestrator.db"
-    data_dir: Path = Path("./.iru-orchestrator")
+    database_url: str = "sqlite:///./stray-control.db"
+    data_dir: Path = Path("./.stray-control")
     tool_map: Path = Field(default_factory=lambda: _default_tool_map())
     oidc: OidcConfig | None = None
     tenants: list[TenantConfig] = Field(default_factory=list)
@@ -212,9 +212,9 @@ _ENV_OVERRIDES = {"mode", "host", "port", "database_url", "data_dir", "tool_map"
 
 
 def load_settings(path: Path | None = None) -> Settings:
-    """Load settings from YAML, then apply IRU_ORCH_* environment overrides."""
-    explicit = path is not None or "IRU_ORCH_CONFIG" in os.environ
-    path = (path or Path(os.environ.get("IRU_ORCH_CONFIG", "orchestrator.yaml"))).expanduser()
+    """Load settings from YAML, then apply STRAYCTL_* environment overrides."""
+    explicit = path is not None or "STRAYCTL_CONFIG" in os.environ
+    path = (path or Path(os.environ.get("STRAYCTL_CONFIG", "strayctl.yaml"))).expanduser()
     data: dict = {}
     if path.exists():
         try:
@@ -226,7 +226,7 @@ def load_settings(path: Path | None = None) -> Settings:
     elif explicit:
         raise ConfigError(f"Config file not found: {path.resolve()} (current folder: {Path.cwd()})")
     for key in _ENV_OVERRIDES:
-        env_value = os.environ.get(f"IRU_ORCH_{key.upper()}")
+        env_value = os.environ.get(f"STRAYCTL_{key.upper()}")
         if env_value:
             data[key] = env_value
     try:

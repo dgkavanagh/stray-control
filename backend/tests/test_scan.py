@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from iru_orchestrator.drift.models import Action, Status
-from iru_orchestrator.live.mcp_client import ReadOnlyViolation
-from iru_orchestrator.scan import scan_tenant
+from stray_control.drift.models import Action, Status
+from stray_control.live.mcp_client import ReadOnlyViolation
+from stray_control.scan import scan_tenant
 
 from .conftest import (
     APP_ID,
@@ -150,7 +150,7 @@ async def test_all_mode_blocks_any_write_tool(tmp_path, live, make_settings):
 
 async def test_mapped_write_tool_is_blocked(tmp_path, live, make_settings, monkeypatch):
     """A tool map that points an operation at a write tool must stop the scan before any call."""
-    from iru_orchestrator.live.tool_map import ToolMap
+    from stray_control.live.tool_map import ToolMap
 
     original = ToolMap.load
 
@@ -170,7 +170,7 @@ async def test_mapped_write_tool_is_blocked(tmp_path, live, make_settings, monke
 
 
 async def test_missing_mapped_tool_is_reported(tmp_path, live, make_settings, monkeypatch):
-    from iru_orchestrator.live.tool_map import ToolMap
+    from stray_control.live.tool_map import ToolMap
 
     original = ToolMap.load
 
@@ -290,7 +290,7 @@ async def test_truncated_blueprint_item_list_skips_assignment_checks(tmp_path, l
 
 async def test_unwrapped_response_is_rejected(tmp_path, live, make_settings, monkeypatch):
     """If Iru ever drops the envelope, fail loudly rather than misread the data."""
-    from iru_orchestrator.live import mcp_client
+    from stray_control.live import mcp_client
 
     repo = write_repo(tmp_path / "repo", live)
     settings, tenant = make_settings(repo, preview=False)

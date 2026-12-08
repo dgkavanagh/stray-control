@@ -6,10 +6,10 @@ import pytest
 import yaml
 from mcp.types import Tool, ToolAnnotations
 
-from iru_orchestrator.config import SecretRefError, resolve_secret
-from iru_orchestrator.discover import discover
-from iru_orchestrator.live.mcp_client import LiveClient, McpToolError, assess_tool
-from iru_orchestrator.live.tool_map import ToolSpec, dig
+from stray_control.config import SecretRefError, resolve_secret
+from stray_control.discover import discover
+from stray_control.live.mcp_client import LiveClient, McpToolError, assess_tool
+from stray_control.live.tool_map import ToolSpec, dig
 
 from .conftest import fake_iru_mcp
 
@@ -144,7 +144,7 @@ async def test_discover_shape_mode_writes_no_values(tmp_path, live):
 
 
 def test_redact_shape_hides_data_like_keys():
-    from iru_orchestrator.discover import redact_shape
+    from stray_control.discover import redact_shape
 
     shaped = redact_shape(
         {"aaaaaaaa-0000-4000-8000-000000000001": [1], "Jane Doe": "x", "jane@corp.com": True, "ok_key": 1.5}
@@ -168,9 +168,9 @@ def _mock_http(status: int, body: str, seen: list):
     [(401, "credentials were rejected"), (403, "sk_live:' prefix"), (429, "rate limit"), (502, "server error")],
 )
 async def test_http_failures_are_explained(monkeypatch, status, expect):
-    from iru_orchestrator.config import McpConfig
-    from iru_orchestrator.live.mcp_client import McpConnectionError
-    from iru_orchestrator.live.tool_map import ToolMap
+    from stray_control.config import McpConfig
+    from stray_control.live.mcp_client import McpConnectionError
+    from stray_control.live.tool_map import ToolMap
 
     monkeypatch.setenv("T_KEY", "sk_live:supersecret")
     seen: list = []
@@ -196,7 +196,7 @@ async def test_http_failures_are_explained(monkeypatch, status, expect):
 async def test_pagination_errors_if_server_ignores_page_param():
     from mcp.server.mcpserver import MCPServer
 
-    from iru_orchestrator.live.tool_map import Operation, ToolMap
+    from stray_control.live.tool_map import Operation, ToolMap
 
     server = MCPServer("stuck")
     calls = []
@@ -224,8 +224,8 @@ async def test_pagination_errors_if_server_ignores_page_param():
 
 
 async def test_client_refuses_unmapped_and_write_tools(live):
-    from iru_orchestrator.live.mcp_client import ReadOnlyViolation
-    from iru_orchestrator.live.tool_map import ToolMap
+    from stray_control.live.mcp_client import ReadOnlyViolation
+    from stray_control.live.tool_map import ToolMap
 
     server = fake_iru_mcp(live, with_write_tool=True)
     tm = ToolMap.model_validate({"operations": {"list_blueprints": {"tool": "get-blueprints", "results": "results"}}})
@@ -242,7 +242,7 @@ async def test_client_refuses_unmapped_and_write_tools(live):
 
 
 def test_legacy_block_setting_means_all():
-    from iru_orchestrator.config import McpConfig
+    from stray_control.config import McpConfig
 
     cfg = McpConfig(url="https://x", profile_id="p", api_key_ref="env:X", readonly_enforcement="block")
     assert cfg.readonly_enforcement == "all"
@@ -257,7 +257,7 @@ def test_legacy_block_setting_means_all():
     ],
 )
 def test_cli_config_before_or_after_subcommand(monkeypatch, tmp_path, argv):
-    from iru_orchestrator import cli
+    from stray_control import cli
 
     seen = {}
     monkeypatch.setattr(cli, "_cmd_scan", lambda args: seen.update(config=args.config, tenant=args.tenant) or 0)
@@ -267,20 +267,20 @@ def test_cli_config_before_or_after_subcommand(monkeypatch, tmp_path, argv):
 
 
 def test_cli_missing_command_explains(capsys):
-    from iru_orchestrator import cli
+    from stray_control import cli
 
-    assert cli.main(["--config", "orchestrator.yaml"]) == 2
+    assert cli.main(["--config", "strayctl.yaml"]) == 2
     assert "missing a command" in capsys.readouterr().err
 
 
 def test_config_errors_are_explicit(tmp_path, monkeypatch, capsys):
     from pathlib import Path
 
-    from iru_orchestrator import cli
-    from iru_orchestrator.config import ConfigError, load_settings
+    from stray_control import cli
+    from stray_control.config import ConfigError, load_settings
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("IRU_ORCH_CONFIG", raising=False)
+    monkeypatch.delenv("STRAYCTL_CONFIG", raising=False)
     with pytest.raises(ConfigError, match="Config file not found"):
         load_settings(Path("nope.yaml"))
     bad = tmp_path / "bad.yaml"
@@ -301,7 +301,7 @@ def test_config_errors_are_explicit(tmp_path, monkeypatch, capsys):
 
 def test_cli_diff_prints_changed_lines(tmp_path, live, make_settings, monkeypatch, capsys):
 
-    from iru_orchestrator import cli, scan
+    from stray_control import cli, scan
 
     from .conftest import fake_iru_mcp, write_repo
 

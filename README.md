@@ -1,15 +1,22 @@
-# Iru Drift Orchestrator
+# Stray-Control
 
-Compares live Iru tenant state (read through the **Iru MCP server**, with a read-only token) against an
-**iructl** config-as-code repository. It then fixes deviations with targeted `iructl push` runs, which use a
-separate write token.
+**Config-drift detection and remediation for Iru.** The command is `strayctl`.
 
-Status: **Phase 0 (discovery, verified against the dev tenant) and Phase 1 (drift engine + CLI)** are implemented. The web UI, the
-remediation runner and PR mode come next; see the plan.
+> **Unofficial project.** Stray-Control is an independent open-source tool. It is not affiliated with,
+> endorsed by, or sponsored by Iru, Inc. "Iru" and "Kandji" are trademarks of their respective owners
+> and are used here only to describe compatibility.
+
+Stray-Control compares live Iru tenant state against an [iructl](https://github.com/kandji-inc/iructl)
+config-as-code repository. It reads the live state through the **Iru MCP server** with a read-only token.
+It then fixes deviations with targeted `iructl push` runs, which use a separate write token. The goal is
+zero drift.
+
+Status: **Phase 0 (MCP discovery, verified against a real tenant) and Phase 1 (drift engine + CLI)** are
+implemented. The web UI, the remediation runner and PR mode come next.
 
 ## Layout
 ```
-backend/src/iru_orchestrator/
+backend/src/stray_control/
   config.py            settings, tenants, secret refs (env:/file:/keyring:)
   live/mcp_client.py   MCP client: read-only guard, rate limiter, pagination
   live/tool_map.py     logical operation -> MCP tool name mapping
@@ -18,10 +25,10 @@ backend/src/iru_orchestrator/
   drift/               normalisation, field-level diff, findings
   scan.py              one-tenant scan
   discover.py          Phase 0 tool discovery
-  cli.py               `iru-orch discover | scan`
+  cli.py               `strayctl discover | scan`
   mcp_tool_map.yaml    verified Iru MCP tool map (shipped in the package)
 config/
-  orchestrator.example.yaml  tenant config example
+  strayctl.example.yaml  tenant config example
 ```
 
 ## Setup
@@ -40,7 +47,7 @@ uv run pytest            # 25 tests: a real iructl repo vs an in-process fake Ir
 2. Run discovery:
    ```sh
    export IRU_DEV_MCP_KEY='sk_live:...'
-   uv run iru-orch discover \
+   uv run strayctl discover \
      --url https://<tenant>.connect.iru.com/mcp-server/connector/kandji/tools \
      --profile-id <profile-id> --key-ref env:IRU_DEV_MCP_KEY --sample --out ../discovery
    ```
@@ -48,7 +55,7 @@ uv run pytest            # 25 tests: a real iructl repo vs an in-process fake Ir
    - `readonly_report.txt`: which tools the server marks as able to write. Iru lists **every** tool whatever
      the token's permissions, so WRITE entries here are expected and don't mean the token can write.
    - `tools.json` and `samples/`: the real tool names and response shapes.
-   - `mcp_tool_map.draft.yaml`: compare with `backend/src/iru_orchestrator/mcp_tool_map.yaml`.
+   - `mcp_tool_map.draft.yaml`: compare with `backend/src/stray_control/mcp_tool_map.yaml`.
 
 ## How read-only access is enforced
 Iru's MCP server lists all 134 tools (59 of which can write) to every token, so the tool list can't
@@ -64,10 +71,10 @@ for servers that filter their tool list by permission), or `warn` (not recommend
 
 ## Scan
 ```sh
-cp config/orchestrator.example.yaml orchestrator.yaml   # edit tenants
+cp config/strayctl.example.yaml strayctl.yaml   # edit tenants
 cd backend
-IRU_ORCH_CONFIG=../orchestrator.yaml uv run iru-orch scan dev           # human summary
-IRU_ORCH_CONFIG=../orchestrator.yaml uv run iru-orch scan dev --json    # full findings
+STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev           # human summary
+STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --json    # full findings
 ```
 Exit codes: `0` = in sync, `1` = drift found, `2` = configuration error, `3` = some data could not be read.
 

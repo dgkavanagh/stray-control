@@ -1,4 +1,4 @@
-# orchestrator.yaml - minimal config for scanning one Iru tenant.
+# strayctl.yaml - minimal config for scanning one Iru tenant.
 # Secret references: prompt:Label (hidden input) | env:NAME | file:/path | keyring:service/user
 
 tenants:

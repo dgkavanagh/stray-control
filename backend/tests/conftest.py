@@ -14,10 +14,10 @@ from iructl.repository import BlueprintAssignment, CustomApp, CustomProfile, Cus
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from iru_orchestrator.config import Settings, TenantConfig
-from iru_orchestrator.live.tool_map import ToolMap
+from stray_control.config import Settings, TenantConfig
+from stray_control.live.tool_map import ToolMap
 
-TOOL_MAP = Path(__file__).resolve().parents[1] / "src" / "iru_orchestrator" / "mcp_tool_map.yaml"
+TOOL_MAP = Path(__file__).resolve().parents[1] / "src" / "stray_control" / "mcp_tool_map.yaml"
 
 BP_MAC = "11111111-1111-4111-8111-111111111111"
 BP_IOS = "22222222-2222-4222-8222-222222222222"

@@ -1,7 +1,7 @@
 """Mapping of logical read operations to concrete Iru MCP tool names.
 
-The Iru MCP tool names are not documented, so they live in data (iru_orchestrator/mcp_tool_map.yaml)
-rather than code. ``iru-orch discover`` dumps the real tool list for filling this in.
+The Iru MCP tool names are not documented, so they live in data (stray_control/mcp_tool_map.yaml)
+rather than code. ``strayctl discover`` dumps the real tool list for filling this in.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ class Pagination(BaseModel):
 class Envelope(BaseModel):
     """Where a wrapped tool response keeps its data, status and paging token.
 
-    Iru's MCP connector wraps every API response (see iru_orchestrator/mcp_tool_map.yaml). A call counts
+    Iru's MCP connector wraps every API response (see stray_control/mcp_tool_map.yaml). A call counts
     as failed when ``error_code`` or ``error_message`` is set or ``status_code`` >= 400.
     """
 
@@ -99,7 +99,7 @@ class ToolMap(BaseModel):
             return self.operations[operation]
         except KeyError as error:
             raise KeyError(
-                f"Tool map has no entry for '{operation}'. Run 'iru-orch discover' and update it."
+                f"Tool map has no entry for '{operation}'. Run 'strayctl discover' and update it."
             ) from error
 
     def has(self, operation: Operation) -> bool:

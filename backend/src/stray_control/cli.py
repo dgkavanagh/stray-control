@@ -1,4 +1,4 @@
-"""Command line entry point: ``iru-orch discover`` and ``iru-orch scan``."""
+"""Command line entry point: ``strayctl discover`` and ``strayctl scan``."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _cmd_discover(args: argparse.Namespace) -> int:
         print(
             f"\nNote: the server lists {len(summary['write_tools'])} write-capable tool(s). Iru lists every tool "
             "whatever the token's permissions, so this alone does not mean the token can write. The "
-            "orchestrator only calls read-only tools named in the tool map.",
+            "strayctl only calls read-only tools named in the tool map.",
             file=sys.stderr,
         )
     return 0
@@ -96,18 +96,18 @@ def main(argv: list[str] | None = None) -> int:
     # an omitted option there doesn't overwrite a value given before the subcommand.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
-        "--config", type=Path, default=argparse.SUPPRESS, help="orchestrator.yaml (default: $IRU_ORCH_CONFIG)"
+        "--config", type=Path, default=argparse.SUPPRESS, help="strayctl.yaml (default: $STRAYCTL_CONFIG)"
     )
     common.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS)
 
     parser = argparse.ArgumentParser(
-        prog="iru-orch",
-        description="Iru config-as-code drift orchestrator",
+        prog="strayctl",
+        description="Stray-Control: config-drift detection and remediation for Iru",
         parents=[common],
         epilog=(
             "examples:\n"
-            "  iru-orch --config orchestrator.yaml scan dev\n"
-            "  iru-orch discover --url <mcp-url> --profile-id <id>"
+            "  strayctl --config strayctl.yaml scan dev\n"
+            "  strayctl discover --url <mcp-url> --profile-id <id>"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help(sys.stderr)
         print(
-            "\niru-orch: error: missing a command - e.g. 'iru-orch --config orchestrator.yaml scan dev'",
+            "\nstrayctl: error: missing a command - e.g. 'strayctl --config strayctl.yaml scan dev'",
             file=sys.stderr,
         )
         return 2

@@ -1,1 +1,1 @@
-# iru-orchestrator backend — see ../README.md
+# Stray-Control backend — see ../README.md

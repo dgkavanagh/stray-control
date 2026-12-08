@@ -6,9 +6,9 @@ __pycache__/
 node_modules/
 dist/
 # local runtime state and secrets
-orchestrator.yaml
+strayctl.yaml
 *.db
-.iru-orchestrator/
+.stray-control/
 discovery/
 .env*
 .DS_Store
