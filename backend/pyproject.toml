@@ -1,6 +1,6 @@
 [project]
 name = "stray-control"
-version = "0.2.0"
+version = "0.3.0"
 description = "Detect and remediate drift between an iructl config repo and live Iru tenants"
 readme = "README.md"
 license = "MIT"

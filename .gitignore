@@ -12,3 +12,5 @@ strayctl.yaml
 discovery/
 .env*
 .DS_Store
+backend/src/stray_control/web/
+*.tsbuildinfo
