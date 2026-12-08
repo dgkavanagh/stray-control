@@ -82,7 +82,12 @@ If this works, the install is good.
    ```sh
    read -rs IRU_MCP_KEY && export IRU_MCP_KEY    # paste the sk_live:... key, press Enter (nothing is echoed)
    ```
-   (Or save it in a file readable only by you and use `file:/path/to/key`.)
+   Other options: a file readable only by you (`file:/path/to/key`), or **1Password** with
+   `api_key_ref: "op://<vault>/<item>/<field>"`. For 1Password install the
+   [`op` CLI](https://developer.1password.com/docs/cli), sign in (or enable the desktop-app integration), and
+   store the whole `sk_live:...` value in the field. Stray-Control runs `op read` when a scan starts, so
+   1Password may ask you to approve it at that moment (the scan waits up to two minutes). The reference is only a
+   pointer; the secret is never written to the config, the database or the command line.
 3. **Start the server** from `backend/`:
    ```sh
    cd backend

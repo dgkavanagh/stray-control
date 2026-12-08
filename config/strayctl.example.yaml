@@ -1,5 +1,7 @@
 # Copy to strayctl.yaml (or point STRAYCTL_CONFIG at it).
 # Secrets are references only:  prompt:Label (hidden input) | env:NAME | file:/path | keyring:service/user
+#                               | op://vault/item/field  (1Password CLI: needs `op` installed and signed in)
+# Use env:, file: or op:// (not prompt:) for tenants you scan from the web app.
 mode: local                    # local | server  (server requires the oidc section)
 host: 127.0.0.1
 port: 8765
@@ -10,7 +12,7 @@ data_dir: ./.stray-control
 # oidc:                        # server mode only
 #   issuer: https://login.example.com
 #   client_id: stray-control
-#   client_secret_ref: env:OIDC_CLIENT_SECRET
+#   client_secret_ref: env:OIDC_CLIENT_SECRET   # or "op://Engineering/Stray-Control OIDC/client secret"
 #   roles_claim: groups
 #   role_map: {iru-viewers: viewer, iru-operators: operator, iru-admins: admin}
 
@@ -26,10 +28,13 @@ tenants:
       url: https://dev-tenant.connect.iru.com/mcp-server/connector/kandji/tools
       profile_id: "00000000-0000-0000-0000-000000000000"
       api_key_ref: env:IRU_DEV_MCP_KEY          # value includes the sk_live: prefix
+      # 1Password alternative (field holds the full sk_live:... value):
+      # api_key_ref: "op://Engineering/Iru dev MCP/credential"
       readonly_enforcement: mapped  # Iru lists all tools; only read-only mapped tools are called
     iructl:                    # WRITE token, used only by remediation
       tenant_url: https://dev-tenant.api.iru.com
       token_ref: env:IRU_DEV_IRUCTL_TOKEN
+      # token_ref: "op://Engineering/Iru dev iructl/credential"
     repo:
       path: ~/iru-config
 
@@ -40,14 +45,14 @@ tenants:
     mcp:
       url: https://prod-tenant.connect.iru.com/mcp-server/connector/kandji/tools
       profile_id: "00000000-0000-0000-0000-000000000000"
-      api_key_ref: env:IRU_PROD_MCP_KEY
+      api_key_ref: "op://Engineering/Iru prod MCP/credential"   # or env:IRU_PROD_MCP_KEY
     iructl:
       tenant_url: https://prod-tenant.api.iru.com
-      token_ref: env:IRU_PROD_IRUCTL_TOKEN     # used by CI, not by this app, in PR mode
+      token_ref: "op://Engineering/Iru prod iructl/credential"  # used by CI, not by this app, in PR mode
     repo:
       git_url: https://github.com/example-org/iru-config.git
       branch: main
     github:
       repository: example-org/iru-config
-      token_ref: env:GITHUB_TOKEN
+      token_ref: "op://Engineering/GitHub PR bot/credential"   # or env:GITHUB_TOKEN
       workflow: iru-remediate.yml

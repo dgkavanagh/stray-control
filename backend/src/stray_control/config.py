@@ -8,6 +8,8 @@ Secrets are never written in the config file itself. Each credential is a *refer
 * ``env:NAME``            read from environment variable NAME
 * ``file:/path/to/file``  read from a file (Docker/Kubernetes secrets)
 * ``keyring:service/user`` read from the OS keychain (local mode)
+* ``op://vault/item/field`` read from 1Password with the ``op`` CLI (``op read``); the reference is
+                          only a pointer, the secret itself is never in the config or the arguments
 * ``prompt:Label``        ask on the terminal with echo off (interactive CLI use); the value never
                           appears in shell history, process arguments or the environment
 """
@@ -47,12 +49,39 @@ class SecretRefError(ValueError):
     """A secret reference could not be resolved."""
 
 
+def _resolve_onepassword(ref: str) -> SecretStr:
+    import shutil
+    import subprocess
+
+    if ref.count("/") < 4 or ref.endswith("/"):
+        raise SecretRefError(f"'{ref}' must look like op://<vault>/<item>/<field>")
+    op = shutil.which("op")
+    if op is None:
+        raise SecretRefError(
+            "op:// references need the 1Password CLI ('op') on PATH: https://developer.1password.com/docs/cli"
+        )
+    try:
+        result = subprocess.run([op, "read", "--no-newline", ref], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired as error:
+        raise SecretRefError(f"1Password CLI timed out reading {ref} (is it unlocked / approved?)") from error
+    if result.returncode != 0:
+        detail = result.stderr.strip().splitlines()[-1:] or ["unknown error"]
+        raise SecretRefError(f"1Password CLI could not read {ref}: {detail[0][:300]}")
+    value = result.stdout.strip()
+    if not value:
+        raise SecretRefError(f"1Password item {ref} is empty")
+    return SecretStr(value)
+
+
 def resolve_secret(ref: str) -> SecretStr:
-    """Resolve a secret reference (env:/file:/keyring:) to its value."""
+    """Resolve a secret reference (env:/file:/op://keyring:/prompt:) to its value."""
+    if ref.startswith("op://"):
+        return _resolve_onepassword(ref)
     scheme, _, target = ref.partition(":")
     if not target:
         raise SecretRefError(
-            f"Secret reference '{ref}' must look like env:NAME, file:/path, keyring:service/user or prompt:Label"
+            f"Secret reference '{ref}' must look like env:NAME, file:/path, op://vault/item/field, "
+            "keyring:service/user or prompt:Label"
         )
     match scheme:
         case "env":

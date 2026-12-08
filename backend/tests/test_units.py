@@ -323,3 +323,27 @@ def test_cli_diff_prints_changed_lines(tmp_path, live, make_settings, monkeypatc
 
     assert cli.main(["scan", "test"]) == 1  # without --diff no content is printed
     assert "echo console edit" not in capsys.readouterr().out
+
+
+def test_resolve_onepassword(monkeypatch):
+    import subprocess
+
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append(args)
+        if args[-1].endswith("/missing"):
+            return subprocess.CompletedProcess(args, 1, "", "[ERROR] could not read secret\nisn't an item")
+        return subprocess.CompletedProcess(args, 0, "sk_live:from-op\n", "")
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/local/bin/op")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert resolve_secret("op://Vault/Iru dev/mcp key").get_secret_value() == "sk_live:from-op"
+    assert calls[0] == ["/usr/local/bin/op", "read", "--no-newline", "op://Vault/Iru dev/mcp key"]
+    with pytest.raises(SecretRefError, match="isn't an item"):
+        resolve_secret("op://Vault/Item/missing")
+    with pytest.raises(SecretRefError, match="op://<vault>/<item>/<field>"):
+        resolve_secret("op://Vault/only-two")
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    with pytest.raises(SecretRefError, match="1Password CLI"):
+        resolve_secret("op://Vault/Item/field")
