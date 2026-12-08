@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import pytest
 import yaml
 from mcp.types import Tool, ToolAnnotations
@@ -9,9 +10,9 @@ from mcp.types import Tool, ToolAnnotations
 from stray_control.config import SecretRefError, resolve_secret
 from stray_control.discover import discover
 from stray_control.live.mcp_client import LiveClient, McpToolError, assess_tool
-from stray_control.live.tool_map import ToolSpec, dig
+from stray_control.live.tool_map import ToolMap, ToolSpec, dig
 
-from .conftest import fake_iru_mcp
+from .conftest import baseline_live, fake_iru_mcp, write_repo
 
 
 def tool(name: str, **ann) -> Tool:
@@ -354,3 +355,145 @@ def test_resolve_onepassword(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: None)
     with pytest.raises(SecretRefError, match="1Password CLI"):
         resolve_secret("op://Vault/Item/field")
+
+
+# --- terminal escapes (F-11) ----------------------------------------------------------------------------
+
+
+def test_sanitize_makes_control_characters_visible():
+    from stray_control.textsafe import sanitize
+
+    assert sanitize("a\x1b]0;title\x07b\x1b[2Jc") == "a\\x1b]0;title\\x07b\\x1b[2Jc"
+    assert sanitize("rtl‮evil⁩ \x85\x9b") == "rtl\\u202eevil\\u2069 \\x85\\x9b"
+    assert sanitize("tab\tand\nnewline and ünïcode ✓") == "tab\tand\nnewline and ünïcode ✓"
+
+
+def test_cli_output_never_contains_raw_escape_bytes(monkeypatch, capsys):
+    from datetime import UTC, datetime
+
+    from stray_control import cli
+    from stray_control import scan as scan_module
+    from stray_control.config import ResourceType
+    from stray_control.drift.models import Action, FieldDiff, Finding, ScanResult, Status
+
+    esc = "\x1b]0;PWNED\x07\x1b[2J"
+    result = ScanResult(
+        tenant="t", started_at=datetime.now(UTC), finished_at=datetime.now(UTC), repo_commit=None, repo_dirty=False,
+        assignments_checked=False, mcp_calls=0, errors=[f"bad {esc}"],
+        findings=[
+            Finding(
+                key="k", resource_type=ResourceType.SCRIPT, item_id=f"id{esc}", name=f"Corp{esc}",
+                status=Status.DRIFTED, action=Action.PUSH, note=f"note{esc}",
+                diffs=[
+                    FieldDiff(
+                        kind="content", path=f"p{esc}", changes=[f"c{esc}"], text_diff=f"@@ -1 +1 @@\n-ok\n+{esc}\n"
+                    )
+                ],
+            )
+        ],
+    )  # fmt: skip
+
+    async def fake_scan(*_a, **_k):
+        return result
+
+    class FakeSettings:
+        def tenant(self, _name):
+            return None
+
+    monkeypatch.setattr(scan_module, "scan_tenant", fake_scan)
+    monkeypatch.setattr(cli, "load_settings", lambda _p: FakeSettings())
+    cli.main(["scan", "t", "--diff"])
+    out = capsys.readouterr()
+    assert "\x1b]" not in out.out + out.err and "\x1b[2J" not in out.out + out.err
+    assert "PWNED" in out.out  # still shown, just inert
+    cli.main(["scan", "t", "--json"])
+    assert "\\u001b" in capsys.readouterr().out  # JSON stays machine-readable and escaped
+
+
+async def test_server_error_text_is_sanitised():
+    from stray_control.live.mcp_client import HttpFailure, LiveClient
+
+    client = LiveClient(ToolMap(operations={}), server=object())
+    request = httpx.Request("GET", "https://x.invalid/mcp")
+    await client._record_http_failure(httpx.Response(500, text="boom \x1b[2J", request=request))
+    assert "\x1b" not in client.http_failures[0].body and isinstance(client.http_failures[0], HttpFailure)
+
+
+# --- file permissions and discovery paths (F-05, F-06) ---------------------------------------------------
+
+
+def test_database_and_folder_are_private(tmp_path):
+    import os
+    import stat
+
+    from stray_control.store.db import Store
+
+    Store(f"sqlite:///{tmp_path}/new/dir/history.db")
+    assert stat.S_IMODE(os.stat(tmp_path / "new/dir/history.db").st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(tmp_path / "new/dir").st_mode) == 0o700
+
+    old = tmp_path / "old.db"
+    old.write_bytes(b"")
+    old.chmod(0o644)
+    Store(f"sqlite:///{old}")
+    assert stat.S_IMODE(os.stat(old).st_mode) == 0o600  # an existing world-readable file is tightened
+
+
+def test_sample_file_names_cannot_escape_the_directory(tmp_path):
+    from stray_control.discover import sample_path
+
+    samples = tmp_path / "out" / "samples"
+    samples.mkdir(parents=True)
+    for name in ("../../victim", "/etc/cron.d/x", "..", ".hidden", "a/b", "", "get-library-custom-profiles"):
+        assert sample_path(samples, name).resolve().parent == samples.resolve()
+    assert sample_path(samples, "get-library-custom-profiles").name == "get-library-custom-profiles.json"
+
+
+async def test_discover_output_is_private_and_stays_inside(tmp_path, live):
+    import os
+    import stat
+
+    server = fake_iru_mcp(live)
+    out = tmp_path / "discovery"
+    await discover(lambda tm: LiveClient(tm, server=server), out, sample="raw")
+    files = [p for p in out.rglob("*") if p.is_file()]
+    assert files and all(stat.S_IMODE(os.stat(p).st_mode) == 0o600 for p in files)
+    assert stat.S_IMODE(os.stat(out).st_mode) == 0o700
+
+
+# --- repo symlinks (F-07) --------------------------------------------------------------------------------
+
+
+def test_repo_reader_refuses_symlinks_that_leave_the_repo(tmp_path):
+    from stray_control.config import ResourceType
+    from stray_control.repo.reader import RepoReader
+
+    repo = write_repo(tmp_path / "repo", baseline_live())
+    outside = tmp_path / "outside-secret.txt"
+    outside.write_text("TOP-SECRET\n")
+    assert RepoReader(repo).snapshot([ResourceType.SCRIPT]).errors == []  # clean repo loads
+
+    script = next((repo / "scripts").rglob("*.zsh"))
+    script.unlink()
+    script.symlink_to(outside)
+    snap = RepoReader(repo).snapshot([ResourceType.SCRIPT, ResourceType.PROFILE])
+    assert ResourceType.SCRIPT not in snap.members and "symlink to outside" in snap.errors[0]
+    assert "TOP-SECRET" not in str(snap.errors)
+    assert ResourceType.PROFILE in snap.members  # other resource types are unaffected
+
+    script.unlink()
+    (repo / "scripts" / "linkdir").symlink_to(tmp_path)  # a directory link out of the repo is refused too
+    assert "symlink to outside" in RepoReader(repo).snapshot([ResourceType.SCRIPT]).errors[0]
+
+
+def test_repo_reader_allows_symlinks_inside_the_repo(tmp_path):
+    from stray_control.config import ResourceType
+    from stray_control.repo.reader import RepoReader
+
+    repo = write_repo(tmp_path / "repo", baseline_live())
+    script = next((repo / "scripts").rglob("*.zsh"))
+    real = script.with_name("real.zsh")
+    script.rename(real)
+    script.symlink_to(real)
+    snap = RepoReader(repo).snapshot([ResourceType.SCRIPT])
+    assert snap.errors == [] and snap.members[ResourceType.SCRIPT]

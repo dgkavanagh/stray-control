@@ -106,9 +106,12 @@ If this works, the install is good.
 
 Notes:
 - **Where data is stored.** Scan history goes to `database_url` (default `sqlite:///./stray-control.db`, a file
-  in the folder you start the server from). It contains the changed lines of tenant content, so keep it
-  private. `*.db` is git-ignored. Set an absolute path in the config to keep one history regardless of the
+  in the folder you start the server from). It contains the changed lines of tenant content, so it is
+  created readable only by you (mode 0600, folder 0700; an existing file is tightened) and `*.db` is git-ignored.
+  `strayctl discover` output is private in the same way. Set an absolute path in the config to keep one history regardless of the
   folder you start from.
+- **Symlinks in the repo.** A symlink that points outside the iructl repo (or a non-regular file) makes the scan
+  refuse that resource type with an error, so repo content can't pull other files on your machine into results.
 - **Repo state.** The scan reads the repo's checked-out files. Run `git pull` (and `iructl pull` if you want
   console changes captured) first, and keep the working tree clean: the scan shows "uncommitted changes" if
   it is not.

@@ -24,7 +24,8 @@ def repo_root(settings: Settings, tenant: TenantConfig, *, refresh: bool = True)
 
     checkout = (settings.data_dir / "repos" / tenant.name).resolve()
     if not (checkout / ".git").exists():
-        checkout.parent.mkdir(parents=True, exist_ok=True)
+        settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        checkout.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         _run_git(["clone", "--branch", cfg.branch, "--single-branch", cfg.git_url or "", str(checkout)])
     elif refresh:
         _run_git(["-C", str(checkout), "fetch", "origin", cfg.branch])

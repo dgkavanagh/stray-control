@@ -16,6 +16,7 @@ from .config import ConfigError, McpConfig, ResourceType, SecretRefError, load_s
 from .drift.models import Status
 from .live.mcp_client import LiveClient, McpConnectionError, McpToolError, ReadOnlyViolation
 from .repo.reader import RepoError
+from .textsafe import sanitize as safe
 
 
 def _cmd_discover(args: argparse.Namespace) -> int:
@@ -56,22 +57,23 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
         counts = result.counts()
         dirty = " (dirty)" if result.repo_dirty else ""
-        print(f"Tenant {result.tenant}  repo {(result.repo_commit or 'no-git')[:10]}{dirty}")
+        print(f"Tenant {safe(result.tenant)}  repo {safe((result.repo_commit or 'no-git')[:10])}{dirty}")
         print("  " + "  ".join(f"{k}={v}" for k, v in sorted(counts.items())) + f"  mcp_calls={result.mcp_calls}")
         for finding in result.drift:
             print(
-                f"  [{finding.status}] {finding.resource_type} {finding.name} ({finding.item_id}) -> {finding.action}"
+                f"  [{finding.status}] {finding.resource_type} {safe(finding.name)} ({safe(finding.item_id)}) "
+                f"-> {finding.action}"
             )
             for diff in finding.diffs:
                 detail = "; ".join(diff.changes[:5]) if diff.changes else f"{diff.repo!r} -> {diff.live!r}"
-                print(f"      {diff.kind}:{diff.path}: {detail}")
+                print(f"      {safe(diff.kind)}:{safe(diff.path)}: {safe(detail)}")
                 if args.diff and diff.text_diff:
                     for line in diff.text_diff.rstrip("\n").splitlines():
-                        print(f"        {_colour(line, color)}")
+                        print(f"        {_colour(safe(line), color)}")
             if finding.note:
-                print(f"      note: {finding.note}")
+                print(f"      note: {safe(finding.note)}")
         for error in result.errors:
-            print(f"  ERROR {error}", file=sys.stderr)
+            print(f"  ERROR {safe(error)}", file=sys.stderr)
     if result.errors:
         return 3
     return 1 if any(f.status is not Status.IN_SYNC for f in result.findings) else 0
@@ -231,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
         KeyError,
         ValidationError,
     ) as error:
-        print(f"error: {error}", file=sys.stderr)
+        print(f"error: {safe(error)}", file=sys.stderr)
         return 2
 
 
