@@ -1,8 +1,10 @@
 import { Link, NavLink, Route, Routes } from "react-router-dom";
 import { useApi } from "./api";
+import { Icon, Wordmark } from "./components/Icon";
 import Dashboard from "./pages/Dashboard";
 import Explorer from "./pages/Explorer";
 import FindingView from "./pages/FindingView";
+import { DRIFT_STATUSES, type TenantSummary } from "./types";
 
 interface Health {
   status: string;
@@ -12,32 +14,51 @@ interface Health {
 
 export default function App() {
   const health = useApi<Health>("/api/health");
+  const tenants = useApi<TenantSummary[]>("/api/tenants", 30_000);
   return (
-    <>
-      <header className="topbar">
-        <Link to="/" className="brand">
-          Stray-Control
+    <div className="sc app">
+      <header className="sc-appbar">
+        <Link to="/" aria-label="Stray Control home" className="brand">
+          <Wordmark />
         </Link>
-        <nav>
-          <NavLink to="/" end>
-            Dashboard
-          </NavLink>
-        </nav>
         <span className="spacer" />
-        {health.data && (
-          <span className="muted small">
-            {health.data.mode} mode · read-only · v{health.data.version}
-          </span>
-        )}
+        <span className="sc-ro"><Icon name="lock" size={12} />Read-only</span>
       </header>
-      <main>
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/tenants/:tenant" element={<Explorer />} />
-          <Route path="/findings/:id" element={<FindingView />} />
-          <Route path="*" element={<p className="empty">Page not found. <Link to="/">Back to the dashboard</Link></p>} />
-        </Routes>
-      </main>
-    </>
+      <div className="shell">
+        <nav className="sc-sidenav" aria-label="Primary">
+          <NavLink to="/" end className="sc-navitem">
+            <Icon name="dashboard" />
+            <span>Dashboard</span>
+          </NavLink>
+          {(tenants.data?.length ?? 0) > 0 && <div className="sc-navsec">Tenants</div>}
+          {tenants.data?.map((t) => {
+            const drift = DRIFT_STATUSES.reduce((n, s) => n + (t.latest_completed_scan?.counts[s] ?? 0), 0);
+            return (
+              <NavLink key={t.name} to={`/tenants/${encodeURIComponent(t.name)}`} className="sc-navitem">
+                <Icon name="explorer" />
+                <span className="mono nav-name">{t.name}</span>
+                {t.latest_completed_scan && drift > 0 && <span className="sc-count">{drift}</span>}
+              </NavLink>
+            );
+          })}
+          <div className="spacer" />
+          {health.data && (
+            <div className="navfoot">
+              strayctl {health.data.version}<br />
+              {health.data.mode} mode<br />
+              MIT licence
+            </div>
+          )}
+        </nav>
+        <main>
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/tenants/:tenant" element={<Explorer />} />
+            <Route path="/findings/:id" element={<FindingView />} />
+            <Route path="*" element={<p className="sc-muted">Nothing here. <Link to="/" className="sc-link">Back to the dashboard</Link>.</p>} />
+          </Routes>
+        </main>
+      </div>
+    </div>
   );
 }

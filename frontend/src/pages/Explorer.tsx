@@ -1,8 +1,12 @@
+import { useEffect, useRef } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { query, useApi } from "../api";
-import { ErrorNote, Loading, StatusBadge, When } from "../components/bits";
+import { Callout, Empty, ErrorNote, Loading, StatusBadge, When } from "../components/bits";
+import { Icon } from "../components/Icon";
 import {
   DRIFT_STATUSES,
+  STATUS_HELP,
+  STATUS_KIND,
   STATUS_LABEL,
   TYPE_LABEL,
   type FindingSummary,
@@ -56,19 +60,44 @@ export default function Explorer() {
       (current.includes(value) ? current.filter((v) => v !== value) : [...current, value]).forEach((v) => p.append(key, v));
     });
 
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || el?.matches("input, select, textarea")) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const filtered = statuses.length > 0 || types.length > 0 || q !== "";
   const total = findings.data?.total ?? 0;
 
   return (
     <>
-      <p className="crumbs"><Link to="/">Tenants</Link> / {tenant}</p>
-      <div className="row">
-        <h1>Drift explorer</h1>
+      <header className="page-head">
+        <div>
+          <div className="sc-eyebrow mono">{tenant}</div>
+          <h1 className="sc-h1">Drift explorer</h1>
+          {scan && (
+            <p className="sc-muted summary">
+              <Icon name="clock" />
+              <span>
+                Scan from <When iso={scan.finished_at} />.
+                {scan.repo_commit && <> Repo <code>{scan.repo_commit.slice(0, 8)}</code>.</>}
+                {scan.repo_dirty && <span className="sc-fg--drifted"> Uncommitted changes in the repo.</span>}
+                {!scan.assignments_checked && " Blueprint assignments not checked."}
+              </span>
+            </p>
+          )}
+        </div>
         <span className="spacer" />
         {completed.length > 0 && scan && (
-          <label className="inline">
-            Scan{" "}
-            <select value={scan.id} onChange={(e) => update((p) => p.set("scan", e.target.value))}>
+          <label className="sc-field scan-pick">
+            <span className="sc-label">Scan</span>
+            <select className="sc-input" value={scan.id} onChange={(e) => update((p) => p.set("scan", e.target.value))}>
               {completed.map((s, i) => (
                 <option key={s.id} value={s.id}>
                   {new Date(s.started_at).toLocaleString()}{i === 0 ? " (latest)" : ""}
@@ -77,80 +106,111 @@ export default function Explorer() {
             </select>
           </label>
         )}
-      </div>
+      </header>
       <ErrorNote error={history.error ?? findings.error} />
-      {history.loading && <Loading what="scans" />}
-      {history.data && !scan && <p className="empty">No completed scans for this tenant yet. <Link to="/">Run one from the dashboard.</Link></p>}
+      {history.loading && !history.data && <Loading what="scans" />}
+      {history.data && !scan && (
+        <Empty title="No completed scans yet">
+          <Link to="/" className="sc-link">Run one from the dashboard</Link>.
+        </Empty>
+      )}
 
       {scan && (
         <>
-          <p className="muted small">
-            Scan from <When iso={scan.finished_at} />
-            {scan.repo_commit && <> · repo <code>{scan.repo_commit.slice(0, 8)}</code></>}
-            {scan.repo_dirty && <span className="warn"> (uncommitted changes)</span>}
-            {!scan.assignments_checked && " · Blueprint assignments not checked"}
-          </p>
           {scan.errors.length > 0 && (
-            <details className="warn-box"><summary>{scan.errors.length} read error(s): results may be incomplete</summary>
-              <ul>{scan.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
-            </details>
+            <Callout kind="warn" title="Some items could not be read.">
+              Results may be incomplete.
+              <details>
+                <summary>{scan.errors.length} read error{scan.errors.length === 1 ? "" : "s"}</summary>
+                <ul className="errlist">{scan.errors.map((e, i) => <li key={i} className="mono small">{e}</li>)}</ul>
+              </details>
+            </Callout>
           )}
 
           <div className="filters">
-            <div className="chips" aria-label="Filter by status">
+            <div className="sc-search">
+              <label htmlFor="q" className="sr-only">Search name or ID</label>
+              <Icon name="search" />
+              <input id="q" ref={searchRef} className="sc-input" type="search" placeholder="Search name or ID" value={q} onChange={(e) => update((p) => (e.target.value ? p.set("q", e.target.value) : p.delete("q")))} />
+              <span className="sc-kbd" aria-hidden="true">/</span>
+            </div>
+            <div className="chips" role="group" aria-label="Filter by status">
               {(["in_sync", ...DRIFT_STATUSES] as Status[]).map((s) => {
                 const n = scan.counts[s] ?? 0;
                 const on = statuses.includes(s);
                 return (
-                  <button key={s} className={`chip s-${s}${on ? " on" : ""}`} aria-pressed={on} disabled={!n && !on} onClick={() => toggle("status", s)}>
-                    {STATUS_LABEL[s]} <b>{n}</b>
+                  <button
+                    key={s}
+                    type="button"
+                    title={STATUS_HELP[s]}
+                    className={`sc-pill sc-pill--${STATUS_KIND[s]} filter${on ? " on" : ""}`}
+                    aria-pressed={on}
+                    disabled={!n && !on}
+                    onClick={() => toggle("status", s)}
+                  >
+                    <Icon name={STATUS_KIND[s]} size={12} />
+                    <span>{STATUS_LABEL[s]}</span>
+                    <b className="mono">{n}</b>
                   </button>
                 );
               })}
             </div>
-            <div className="chips" aria-label="Filter by type">
+            <div className="chips" role="group" aria-label="Filter by type">
               {(Object.keys(TYPE_LABEL) as ResourceType[]).map((t) => (
-                <button key={t} className={`chip${types.includes(t) ? " on" : ""}`} aria-pressed={types.includes(t)} onClick={() => toggle("type", t)}>
+                <button key={t} type="button" className="sc-btn sc-btn--secondary sc-btn--sm toggle" aria-pressed={types.includes(t)} onClick={() => toggle("type", t)}>
                   {TYPE_LABEL[t]}
                 </button>
               ))}
             </div>
-            <input type="search" placeholder="Search name or ID" value={q} onChange={(e) => update((p) => (e.target.value ? p.set("q", e.target.value) : p.delete("q")))} />
-            <label className="inline">
+            <label className="sc-check">
               <input type="checkbox" checked={showAll || statuses.includes("in_sync")} disabled={statuses.length > 0} onChange={(e) => update((p) => (e.target.checked ? p.set("all", "1") : p.delete("all")))} />
               Include in-sync
             </label>
-            {(filtered || showAll) && <button className="link" onClick={() => setParams(scanParam ? { scan: scanParam } : {}, { replace: true })}>Clear</button>}
+            {(filtered || showAll) && (
+              <button type="button" className="sc-btn sc-btn--ghost sc-btn--sm" onClick={() => setParams(scanParam ? { scan: scanParam } : {}, { replace: true })}>
+                <Icon name="x" size={12} />Clear
+              </button>
+            )}
           </div>
 
           {findings.loading && !findings.data && <Loading what="findings" />}
           {findings.data && findings.data.items.length === 0 && (
-            <p className="empty">{filtered ? "Nothing matches these filters." : "Nothing is out of sync in this scan."}</p>
+            filtered ? (
+              <Empty title="Nothing matches these filters">Clear a filter to see more.</Empty>
+            ) : (
+              <Empty title="No drift found">Everything matches the repo in this scan.</Empty>
+            )
           )}
           {findings.data && findings.data.items.length > 0 && (
-            <table className="table">
-              <thead>
-                <tr><th>Status</th><th>Type</th><th>Name</th><th>Repo path</th><th className="num">Changes</th><th>Changed live</th></tr>
-              </thead>
-              <tbody>
-                {findings.data.items.map((f) => (
-                  <tr key={f.id} tabIndex={0} className="click" onClick={() => navigate(`/findings/${f.id}`)} onKeyDown={(e) => e.key === "Enter" && navigate(`/findings/${f.id}`)}>
-                    <td><StatusBadge status={f.status} /></td>
-                    <td>{TYPE_LABEL[f.resource_type]}</td>
-                    <td><Link to={`/findings/${f.id}`} onClick={(e) => e.stopPropagation()}>{f.name}</Link></td>
-                    <td className="mono small">{f.repo_path ?? "—"}</td>
-                    <td className="num">{f.diff_count || ""}</td>
-                    <td className="small"><When iso={f.live_updated_at} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="sc-card sc-card--flush">
+              <div className="sc-tablewrap">
+                <table className="sc-table">
+                  <thead>
+                    <tr><th>Item</th><th>Type</th><th>Kind</th><th className="num">Changes</th><th>Changed in tenant</th></tr>
+                  </thead>
+                  <tbody>
+                    {findings.data.items.map((f) => (
+                      <tr key={f.id} tabIndex={0} className="click" onClick={() => navigate(`/findings/${f.id}`)} onKeyDown={(e) => e.key === "Enter" && navigate(`/findings/${f.id}`)}>
+                        <td>
+                          <Link to={`/findings/${f.id}`} onClick={(e) => e.stopPropagation()}>{f.name}</Link>
+                          <span className="sub id">{f.repo_path ?? f.item_id}</span>
+                        </td>
+                        <td>{TYPE_LABEL[f.resource_type]}</td>
+                        <td><StatusBadge status={f.status} /></td>
+                        <td className="num">{f.diff_count || ""}</td>
+                        <td><When iso={f.live_updated_at} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
           {total > PAGE && (
-            <div className="row pager">
-              <button disabled={offset === 0} onClick={() => setParams(withOffset(params, Math.max(0, offset - PAGE)), { replace: true })}>Previous</button>
-              <span className="muted small">{offset + 1}–{Math.min(total, offset + PAGE)} of {total}</span>
-              <button disabled={offset + PAGE >= total} onClick={() => setParams(withOffset(params, offset + PAGE), { replace: true })}>Next</button>
+            <div className="pager">
+              <button type="button" className="sc-btn sc-btn--secondary sc-btn--sm" disabled={offset === 0} onClick={() => setParams(withOffset(params, Math.max(0, offset - PAGE)), { replace: true })}>Previous</button>
+              <span className="sc-muted mono small">{offset + 1}–{Math.min(total, offset + PAGE)} of {total}</span>
+              <button type="button" className="sc-btn sc-btn--secondary sc-btn--sm" disabled={offset + PAGE >= total} onClick={() => setParams(withOffset(params, offset + PAGE), { replace: true })}>Next</button>
             </div>
           )}
         </>

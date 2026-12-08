@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseUnifiedDiff } from "./diff";
+import { parseUnifiedDiff, unchangedBefore, wordDiff } from "./diff";
 
 const DIFF = [
   "--- repo/script",
@@ -36,4 +36,16 @@ test("handles several hunks and a missing side", () => {
 
 test("empty input yields no hunks", () => {
   expect(parseUnifiedDiff("")).toEqual([]);
+});
+
+test("word diff isolates the changed value and snaps to whole words", () => {
+  expect(wordDiff("  Defer: false", "  Defer: true")).toEqual({ pre: "  Defer: ", removed: "false", added: "true", post: "" });
+  expect(wordDiff("mode: enable", "mode: disable")).toMatchObject({ removed: "enable", added: "disable" });
+  expect(wordDiff("group: All Macs", "group: All Macs (excl. Lab)")).toMatchObject({ removed: "", added: " (excl. Lab)" });
+});
+
+test("counts the unchanged lines between hunks", () => {
+  const hunks = parseUnifiedDiff("@@ -3,1 +3,1 @@\n-a\n+b\n@@ -30,2 +30,2 @@\n x\n-y\n+z\n");
+  expect(unchangedBefore(hunks, 0)).toBe(2);
+  expect(unchangedBefore(hunks, 1)).toBe(26);
 });

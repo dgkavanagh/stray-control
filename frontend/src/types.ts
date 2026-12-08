@@ -71,15 +71,63 @@ export interface Page<T> {
   total: number;
 }
 
+export type Kind = "synced" | "drifted" | "added" | "removed" | "changed" | "unknown";
+
+/** Brand state for each finding status. Shape, word and colour all come from this. */
+export const STATUS_KIND: Record<Status, Exclude<Kind, "drifted">> = {
+  in_sync: "synced",
+  drifted: "changed",
+  missing_live: "removed",
+  unmanaged: "added",
+  assignment_missing: "removed",
+  assignment_extra: "added",
+  error: "unknown",
+};
+
 export const STATUS_LABEL: Record<Status, string> = {
   in_sync: "In sync",
-  drifted: "Drifted",
-  missing_live: "Missing in tenant",
-  unmanaged: "Unmanaged",
-  assignment_missing: "Assignment missing",
-  assignment_extra: "Extra assignment",
-  error: "Error",
+  drifted: "Changed",
+  missing_live: "Removed",
+  unmanaged: "Added",
+  assignment_missing: "Assignment removed",
+  assignment_extra: "Assignment added",
+  error: "Unknown",
 };
+
+export const STATUS_HELP: Record<Status, string> = {
+  in_sync: "Matches the repo",
+  drifted: "Value differs from the repo",
+  missing_live: "In the repo, missing in the tenant",
+  unmanaged: "In the tenant, not in the repo",
+  assignment_missing: "Blueprint assignment declared in the repo, missing in the tenant",
+  assignment_extra: "Blueprint assignment in the tenant, not declared in the repo",
+  error: "Could not be read",
+};
+
+export const KIND_LABEL: Record<Kind, string> = {
+  synced: "In sync",
+  drifted: "Drifted",
+  added: "Added",
+  removed: "Removed",
+  changed: "Changed",
+  unknown: "Unknown",
+};
+
+/** Statuses behind each summary tile, for linking a tile to the explorer. */
+export const KIND_STATUSES: Record<Kind, Status[]> = {
+  synced: ["in_sync"],
+  drifted: ["drifted", "missing_live", "unmanaged", "assignment_missing", "assignment_extra"],
+  added: ["unmanaged", "assignment_extra"],
+  removed: ["missing_live", "assignment_missing"],
+  changed: ["drifted"],
+  unknown: ["error"],
+};
+
+export function kindCounts(counts: Partial<Record<Status, number>>): Record<Kind, number> {
+  const out = {} as Record<Kind, number>;
+  for (const kind of Object.keys(KIND_STATUSES) as Kind[]) out[kind] = KIND_STATUSES[kind].reduce((n, s) => n + (counts[s] ?? 0), 0);
+  return out;
+}
 
 export const DRIFT_STATUSES: Status[] = [
   "drifted",

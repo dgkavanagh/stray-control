@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useApi } from "../api";
-import { ErrorNote, Field, Loading, StatusBadge, When, show } from "../components/bits";
+import { Callout, Empty, ErrorNote, Field, Loading, StatusBadge, When, show } from "../components/bits";
 import DiffView from "../components/DiffView";
 import { TYPE_LABEL, type FieldDiff, type FindingDetail } from "../types";
 
@@ -24,70 +24,82 @@ export default function FindingView() {
 
   return (
     <>
-      <p className="crumbs">
-        <Link to="/">Tenants</Link> / <Link to={`/tenants/${encodeURIComponent(f.tenant)}?scan=${f.scan_id}`}>{f.tenant}</Link> / {f.name}
-      </p>
-      <div className="row">
-        <h1>{f.name}</h1>
-        <StatusBadge status={f.status} />
+      <header className="page-head">
+        <div>
+          <div className="sc-eyebrow">
+            <Link to="/">Tenants</Link> / <Link to={`/tenants/${encodeURIComponent(f.tenant)}?scan=${f.scan_id}`} className="mono">{f.tenant}</Link>
+          </div>
+          <h1 className="sc-h1 title">{f.name} <StatusBadge status={f.status} /></h1>
+        </div>
+      </header>
+      <div className="sc-card">
+        <dl className="fields">
+          <Field label="Type">{TYPE_LABEL[f.resource_type]}</Field>
+          <Field label="Item ID"><span className="mono">{f.item_id}</span></Field>
+          <Field label="Repo path"><span className="mono">{f.repo_path ?? "— (not in repo)"}</span></Field>
+          <Field label="Changed in tenant"><When iso={f.live_updated_at} /></Field>
+          <Field label="Would be fixed by">{ACTION_TEXT[f.action] ?? f.action}</Field>
+        </dl>
       </div>
-      <dl className="fields">
-        <Field label="Type">{TYPE_LABEL[f.resource_type]}</Field>
-        <Field label="Item ID"><code>{f.item_id}</code></Field>
-        <Field label="Repo path"><code>{f.repo_path ?? "— (not in repo)"}</code></Field>
-        <Field label="Changed in tenant"><When iso={f.live_updated_at} /></Field>
-        <Field label="Would be fixed by">{ACTION_TEXT[f.action] ?? f.action}</Field>
-      </dl>
-      {f.note && <p className="note">{f.note}</p>}
-      <p className="muted small">Read-only: remediation is not available yet.</p>
+      {f.note && <Callout kind="note">{f.note}</Callout>}
 
-      {f.diffs.length === 0 && f.status !== "in_sync" && <p className="empty">No field-level differences were recorded for this finding.</p>}
+      {f.diffs.length === 0 && f.status !== "in_sync" && <Empty title="No field-level differences recorded">This finding has no line or field changes to show.</Empty>}
 
       {info.length > 0 && (
         <section>
-          <h2>Settings</h2>
-          <table className="table">
-            <thead><tr><th>Field</th><th>Repo (desired)</th><th>Live tenant (actual)</th></tr></thead>
-            <tbody>
-              {info.map((d) => (
-                <tr key={d.path}>
-                  <td className="mono">{d.path}</td>
-                  <td className="removed-text mono">{show(d.repo)}</td>
-                  <td className="added-text mono">{show(d.live)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <h2 className="sc-h3">Settings</h2>
+          <div className="sc-card sc-card--flush">
+            <div className="sc-tablewrap">
+              <table className="sc-table">
+                <thead><tr><th>Field</th><th>Expected · repo</th><th>Actual · tenant</th></tr></thead>
+                <tbody>
+                  {info.map((d) => (
+                    <tr key={d.path}>
+                      <td className="id">{d.path}</td>
+                      <td className="id">{show(d.repo)}</td>
+                      <td className="id">{show(d.live)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </section>
       )}
 
       {assignment.length > 0 && (
         <section>
-          <h2>Blueprint assignments</h2>
-          <table className="table">
-            <thead><tr><th>Blueprint</th><th>Repo (desired)</th><th>Live tenant (actual)</th></tr></thead>
-            <tbody>
-              {assignment.map((d) => (
-                <tr key={d.path}><td>{d.path}</td><td>{show(d.repo)}</td><td>{show(d.live)}</td></tr>
-              ))}
-            </tbody>
-          </table>
+          <h2 className="sc-h3">Blueprint assignments</h2>
+          <div className="sc-card sc-card--flush">
+            <div className="sc-tablewrap">
+              <table className="sc-table">
+                <thead><tr><th>Blueprint</th><th>Expected · repo</th><th>Actual · tenant</th></tr></thead>
+                <tbody>
+                  {assignment.map((d) => (
+                    <tr key={d.path}><td>{d.path}</td><td className="id">{show(d.repo)}</td><td className="id">{show(d.live)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </section>
       )}
 
-      {content.map((d) => <ContentDiff key={d.path} diff={d} />)}
+      {content.map((d) => <ContentDiff key={d.path} diff={d} tenant={f.tenant} />)}
+
+      <Callout kind="note" title="This view is read-only.">Nothing here changes the tenant. Fix the item in your MDM or in the repo, then scan again.</Callout>
     </>
   );
 }
 
-function ContentDiff({ diff }: { diff: FieldDiff }) {
+function ContentDiff({ diff, tenant }: { diff: FieldDiff; tenant: string }) {
   return (
     <section>
-      <h2>Content: <span className="mono">{diff.path}</span></h2>
+      <h2 className="sc-h3">Content: <span className="mono">{diff.path}</span></h2>
       {diff.changes.length > 0 && (
         <ul className="changes">{diff.changes.map((c) => <li key={c} className="mono small">{c}</li>)}</ul>
       )}
-      {diff.text_diff ? <DiffView diff={diff.text_diff} /> : <p className="muted">No line diff available.</p>}
+      {diff.text_diff ? <DiffView diff={diff.text_diff} actual={`Actual · ${tenant}`} /> : <p className="sc-muted">No line diff available.</p>}
     </section>
   );
 }
