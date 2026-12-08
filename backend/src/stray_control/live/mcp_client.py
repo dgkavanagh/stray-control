@@ -22,6 +22,7 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.types import CallToolResult, TextContent, Tool
 
 from ..config import McpConfig, resolve_secret
+from ..textsafe import sanitize
 from .tool_map import Envelope, Operation, ToolMap, dig
 
 log = logging.getLogger(__name__)
@@ -137,7 +138,7 @@ def parse_tool_result(result: CallToolResult, tool: str) -> Any:
     """Extract JSON from a tool result: structured content first, else JSON in text blocks."""
     text = "\n".join(block.text for block in result.content if isinstance(block, TextContent))
     if result.is_error:
-        raise McpToolError(f"MCP tool '{tool}' failed: {text[:500]}")
+        raise McpToolError(f"MCP tool '{tool}' failed: {sanitize(text[:500])}")
     if result.structured_content is not None:
         sc = result.structured_content
         # FastMCP-style servers wrap non-object returns as {"result": ...}
@@ -193,7 +194,7 @@ class LiveClient:
             return
         try:
             await response.aread()
-            body = response.text.strip().replace("\n", " ")[:300]
+            body = sanitize(response.text.strip().replace("\n", " ")[:300])
         except Exception:  # body is diagnostic only
             body = ""
         if self._secret:
@@ -418,7 +419,7 @@ def unwrap(raw: Any, envelope: Envelope | None, tool: str) -> tuple[Any, str | N
         detail = dig(data, envelope.error_detail) if envelope.error_detail and isinstance(data, dict) else None
         parts = [f"HTTP {status}" if status else None, code, detail or message, f"outcome={field(envelope.outcome)}"]
         hint = " - grant the token this permission" if status == 403 else ""
-        raise McpToolError(f"MCP tool '{tool}' failed: " + ", ".join(str(p) for p in parts if p) + hint)
+        raise McpToolError(f"MCP tool '{tool}' failed: " + sanitize(", ".join(str(p) for p in parts if p)) + hint)
     if data is None:
         raise McpToolError(f"MCP tool '{tool}' returned no data at '{envelope.data}'")
     token = field(envelope.next_token)

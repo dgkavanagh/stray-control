@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -14,9 +16,24 @@ from ..drift.models import ScanResult, Status
 from .models import FindingRecord, ScanRecord, ScanStatus, utcnow
 
 
+def _private_sqlite_file(path: str) -> None:
+    """Create the SQLite file (and its folder) readable only by this user; tighten it if it already exists.
+
+    The database holds the changed lines of profiles and scripts, which can contain credentials.
+    SQLite gives its journal/WAL files the same mode as the main file.
+    """
+    file = os.path.abspath(path)
+    os.makedirs(os.path.dirname(file), mode=0o700, exist_ok=True)
+    os.close(os.open(file, os.O_RDWR | os.O_CREAT, 0o600))
+    if stat.S_IMODE(os.stat(file).st_mode) & 0o077:
+        os.chmod(file, 0o600)
+
+
 def make_engine(database_url: str) -> Engine:
     url = make_url(database_url)
     if url.get_backend_name() == "sqlite":
+        if url.database not in (None, "", ":memory:") and not url.database.startswith("file:"):
+            _private_sqlite_file(url.database)
         kwargs: dict = {"connect_args": {"check_same_thread": False}}
         if url.database in (None, "", ":memory:"):
             kwargs["poolclass"] = StaticPool  # one shared in-memory database
