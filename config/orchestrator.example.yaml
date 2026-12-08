@@ -1,0 +1,53 @@
+# Copy to orchestrator.yaml (or point IRU_ORCH_CONFIG at it).
+# Secrets are references only:  env:NAME | file:/path | keyring:service/user
+mode: local                    # local | server  (server requires the oidc section)
+host: 127.0.0.1
+port: 8765
+database_url: sqlite:///./iru-orchestrator.db
+data_dir: ./.iru-orchestrator
+# tool_map: ./my_tool_map.yaml     # optional override; default ships with the package
+
+# oidc:                        # server mode only
+#   issuer: https://login.example.com
+#   client_id: iru-orchestrator
+#   client_secret_ref: env:OIDC_CLIENT_SECRET
+#   roles_claim: groups
+#   role_map: {iru-viewers: viewer, iru-operators: operator, iru-admins: admin}
+
+tenants:
+  - name: dev
+    environment: dev
+    approval: direct           # direct | pull_request
+    preview: true              # enables Blueprint assignment checks (iructl --preview)
+    resources: [profile, script, app]
+    scan_interval_minutes: 60
+    rate_budget_per_hour: 1000 # Iru allows 10,000/h shared by the whole tenant
+    mcp:                       # READ-ONLY token ("Enable MCP", GET permissions only)
+      url: https://dev-tenant.connect.iru.com/mcp-server/connector/kandji/tools
+      profile_id: "00000000-0000-0000-0000-000000000000"
+      api_key_ref: env:IRU_DEV_MCP_KEY          # value includes the sk_live: prefix
+      readonly_enforcement: mapped  # Iru lists all tools; only read-only mapped tools are called
+    iructl:                    # WRITE token, used only by remediation
+      tenant_url: https://dev-tenant.api.iru.com
+      token_ref: env:IRU_DEV_IRUCTL_TOKEN
+    repo:
+      path: ~/iru-config
+
+  - name: prod
+    environment: prod
+    approval: pull_request
+    preview: true
+    mcp:
+      url: https://prod-tenant.connect.iru.com/mcp-server/connector/kandji/tools
+      profile_id: "00000000-0000-0000-0000-000000000000"
+      api_key_ref: env:IRU_PROD_MCP_KEY
+    iructl:
+      tenant_url: https://prod-tenant.api.iru.com
+      token_ref: env:IRU_PROD_IRUCTL_TOKEN     # used by CI, not by this app, in PR mode
+    repo:
+      git_url: https://github.com/example-org/iru-config.git
+      branch: main
+    github:
+      repository: example-org/iru-config
+      token_ref: env:GITHUB_TOKEN
+      workflow: iru-remediate.yml

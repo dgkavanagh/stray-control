@@ -1,0 +1,22 @@
+# orchestrator.yaml - minimal config for scanning one Iru tenant.
+# Secret references: prompt:Label (hidden input) | env:NAME | file:/path | keyring:service/user
+
+tenants:
+  - name: dev                      # lowercase letters, digits, hyphens; used as: scan dev
+    environment: dev
+    approval: direct
+    preview: false                 # true = also check Blueprint assignments (ensure_blueprints)
+    resources: [profile, script, app]
+
+    mcp:                           # READ-ONLY MCP token
+      url: https://<tenant>.connect.eu.iru.com/mcp-server/connector/kandji/tools   # EU; drop ".eu" for US
+      profile_id: "REPLACE_WITH_X_MCP_PROFILE_VALUE"
+      api_key_ref: "prompt:Iru MCP key (sk_live:...)"
+      readonly_enforcement: mapped
+
+    iructl:                        # write token; not used by scan
+      tenant_url: https://<tenant>.api.eu.iru.com
+      token_ref: "prompt:iructl API token"
+
+    repo:
+      path: ~/iru-config           # the folder created with: iructl new ~/iru-config

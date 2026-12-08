@@ -1,0 +1,325 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+import yaml
+from mcp.types import Tool, ToolAnnotations
+
+from iru_orchestrator.config import SecretRefError, resolve_secret
+from iru_orchestrator.discover import discover
+from iru_orchestrator.live.mcp_client import LiveClient, McpToolError, assess_tool
+from iru_orchestrator.live.tool_map import ToolSpec, dig
+
+from .conftest import fake_iru_mcp
+
+
+def tool(name: str, **ann) -> Tool:
+    return Tool(name=name, input_schema={"type": "object"}, annotations=ToolAnnotations(**ann) if ann else None)
+
+
+@pytest.mark.parametrize(
+    ("name", "writes"),
+    [
+        ("list_custom_profiles", False),
+        ("get_device_details", False),
+        ("get_device_address", False),  # 'address' is not 'add'
+        ("list_settings", False),  # 'settings' is not 'set'
+        ("list_assignments", False),
+        ("delete_custom_profile", True),
+        ("updateCustomScript", True),
+        ("blueprint_assign_library_item", True),
+        ("erase_device", True),
+        ("lock_device", True),
+        ("post_api_v1_devices_action", True),
+    ],
+)
+def test_write_heuristic(name, writes):
+    assert assess_tool(tool(name)).writes is writes
+
+
+def test_annotations_override_name():
+    assert assess_tool(tool("delete_thing", read_only_hint=True)).writes is False
+    assert assess_tool(tool("list_things", destructive_hint=True)).writes is True
+    assert assess_tool(tool("list_things", read_only_hint=False)).writes is True
+
+
+def test_render_args_and_dig():
+    spec = ToolSpec(tool="t", args={"library_item_id": "{id}", "nested": {"bp": "{blueprint_id}"}, "fixed": 3})
+    assert spec.render_args(id="x", blueprint_id="y") == {"library_item_id": "x", "nested": {"bp": "y"}, "fixed": 3}
+    with pytest.raises(KeyError):
+        spec.render_args()
+    assert dig({"a": {"b": [{"c": 1}]}}, "a.b.0.c") == 1
+    assert dig({"a": 1}, "") == {"a": 1}
+    assert dig({"a": 1}, "x.y") is None
+
+
+def test_resolve_secret(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOME_KEY", "sk_live:abc")
+    assert resolve_secret("env:SOME_KEY").get_secret_value() == "sk_live:abc"
+    f = tmp_path / "s"
+    f.write_text("tok\n")
+    assert resolve_secret(f"file:{f}").get_secret_value() == "tok"
+    with pytest.raises(SecretRefError):
+        resolve_secret("env:DOES_NOT_EXIST_X")
+    with pytest.raises(SecretRefError):
+        resolve_secret("plaintext-token")
+
+
+def test_prompt_secret(monkeypatch):
+    import getpass
+    import sys
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: " sk_live:typed \n")
+    assert resolve_secret("prompt:MCP key").get_secret_value() == "sk_live:typed"
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(SecretRefError, match="interactive terminal"):
+        resolve_secret("prompt:MCP key")
+
+
+async def test_discover_drafts_tool_map(tmp_path, live):
+    server = fake_iru_mcp(live, with_write_tool=True)
+    summary = await discover(lambda tm: LiveClient(tm, server=server), tmp_path, sample="raw")
+
+    assert summary["write_tools"] == ["delete-custom-profile"]
+    assert "delete-custom-profile" not in summary["sampled"]
+    assert "get-library-custom-profiles" in summary["sampled"]
+    assert "get-blueprints-list-library-items" not in summary["sampled"]  # needs an argument
+    tools = json.loads((tmp_path / "tools.json").read_text())
+    assert {t["name"] for t in tools} >= {"get-library-custom-profiles", "delete-custom-profile"}
+    sample = json.loads((tmp_path / "samples" / "get-library-custom-profiles.json").read_text())
+    assert sample["invocation"]["response"]["count"] == 2  # raw mode keeps the Iru envelope
+
+    draft = yaml.safe_load((tmp_path / "mcp_tool_map.draft.yaml").read_text())["operations"]
+    assert draft["list_profiles"]["tool"] == "get-library-custom-profiles"
+    assert draft["list_profiles"]["pagination"] == {"style": "page", "param": "page", "size_param": None, "size": 300}
+    assert draft["list_blueprints"]["tool"] == "get-blueprints"  # not get-blueprint-routing
+    assert draft["list_blueprints"]["pagination"] == {"style": "token", "param": "next_token"}
+    envelope = yaml.safe_load((tmp_path / "mcp_tool_map.draft.yaml").read_text())["envelope"]
+    assert envelope["data"] == "invocation.response" and envelope["next_token"] == "invocation.next_token"
+    assert draft["list_blueprint_library_items"]["args"] == {"blueprint_id": "{blueprint_id}"}
+    assert draft["get_profile"] == {
+        "tool": "get-library-custom-profile",
+        "results": "",
+        "args": {"library_item_id": "{id}"},
+    }
+    assert draft["get_script"]["tool"] == "get-library-custom-script"
+    assert draft["list_blueprint_library_items"]["tool"] == "get-blueprints-list-library-items"
+    assert summary["unmapped"] == []
+    assert "get-library-custom-profile" not in summary["sampled"]  # needs an argument
+
+
+async def test_discover_shape_mode_writes_no_values(tmp_path, live):
+    secret_ssid = "CorpSecretSSID-9f2"
+    live["profiles"][0]["profile"] = live["profiles"][0]["profile"].replace("Corp", secret_ssid)
+    live["scripts"][0]["script"] = "#!/bin/zsh\nexport API_TOKEN=hunter2-very-secret\n"
+    server = fake_iru_mcp(live, with_write_tool=True)
+
+    summary = await discover(lambda tm: LiveClient(tm, server=server), tmp_path, sample="shape")
+
+    assert summary["sample_mode"] == "shape" and "get-library-custom-profiles" in summary["sampled"]
+    everything = "".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
+    for value in (
+        secret_ssid,
+        "hunter2",
+        "Corp Wi-Fi",
+        "FileVault",
+        "Set Timezone",
+        "Mac Standard",
+        "aaaaaaaa-0000-4000-8000-000000000001",
+        "example.invalid",
+    ):
+        assert value not in everything, value
+    shape = json.loads((tmp_path / "samples" / "get-library-custom-profiles.json").read_text())["invocation"]
+    assert shape["outcome"] == "<text len=7>" and shape["properties"]["status_code"] == "<int>"
+    shape = shape["response"]
+    row = shape["results"]["<items>"][0]
+    assert shape["count"] == "<int>" and shape["results"]["<list len>"] == 2 and shape["next"] is None
+    assert row["profile"].startswith("<xml/plist len=") and row["id"].startswith("<uuid")
+    assert row["active"] == "<bool>" and row["name"] == "<text len=10>"
+    script = json.loads((tmp_path / "samples" / "get-library-custom-scripts.json").read_text())
+    assert script["invocation"]["response"]["results"]["<items>"][0]["script"].startswith("<script len=")
+
+
+def test_redact_shape_hides_data_like_keys():
+    from iru_orchestrator.discover import redact_shape
+
+    shaped = redact_shape(
+        {"aaaaaaaa-0000-4000-8000-000000000001": [1], "Jane Doe": "x", "jane@corp.com": True, "ok_key": 1.5}
+    )
+    assert list(shaped) == ["<key 0>", "<key 1>", "<key 2>", "ok_key"]
+    assert shaped["ok_key"] == "<float>"
+
+
+def _mock_http(status: int, body: str, seen: list):
+    import httpx2
+
+    def handler(request):
+        seen.append(dict(request.headers))
+        return httpx2.Response(status, text=body, headers={"content-type": "text/plain"})
+
+    return httpx2.MockTransport(handler)
+
+
+@pytest.mark.parametrize(
+    ("status", "expect"),
+    [(401, "credentials were rejected"), (403, "sk_live:' prefix"), (429, "rate limit"), (502, "server error")],
+)
+async def test_http_failures_are_explained(monkeypatch, status, expect):
+    from iru_orchestrator.config import McpConfig
+    from iru_orchestrator.live.mcp_client import McpConnectionError
+    from iru_orchestrator.live.tool_map import ToolMap
+
+    monkeypatch.setenv("T_KEY", "sk_live:supersecret")
+    seen: list = []
+    cfg = McpConfig(
+        url="https://acme.connect.eu.iru.com/mcp-server/connector/kandji/tools",
+        profile_id=" prof ",
+        api_key_ref="env:T_KEY",
+    )
+    client = LiveClient(
+        ToolMap(operations={}), config=cfg, http_transport=_mock_http(status, "Invalid key sk_live:supersecret", seen)
+    )
+
+    with pytest.raises(McpConnectionError) as info:
+        async with client:
+            pass
+
+    message = str(info.value)
+    assert f"HTTP {status}" in message and expect in message
+    assert "supersecret" not in message and "<redacted>" in message
+    assert seen[0]["x-api-key"] == "sk_live:supersecret" and seen[0]["x-mcp-profile"] == "prof"
+
+
+async def test_pagination_errors_if_server_ignores_page_param():
+    from mcp.server.mcpserver import MCPServer
+
+    from iru_orchestrator.live.tool_map import Operation, ToolMap
+
+    server = MCPServer("stuck")
+    calls = []
+
+    @server.tool(name="get-library-custom-profiles", annotations=ToolAnnotations(read_only_hint=True))
+    def stuck(page: int = 1) -> dict:
+        calls.append(page)
+        return {"next": "https://example.invalid/?page=2", "results": [{"id": "a"}, {"id": "b"}]}
+
+    tm = ToolMap.model_validate(
+        {
+            "operations": {
+                "list_profiles": {
+                    "tool": "get-library-custom-profiles",
+                    "results": "results",
+                    "pagination": {"style": "page", "param": "page", "size_param": None},
+                }
+            }
+        }
+    )
+    async with LiveClient(tm, server=server) as client:
+        with pytest.raises(McpToolError, match="same page twice"):
+            await client.list(Operation.LIST_PROFILES)
+    assert calls == [1, 2]
+
+
+async def test_client_refuses_unmapped_and_write_tools(live):
+    from iru_orchestrator.live.mcp_client import ReadOnlyViolation
+    from iru_orchestrator.live.tool_map import ToolMap
+
+    server = fake_iru_mcp(live, with_write_tool=True)
+    tm = ToolMap.model_validate({"operations": {"list_blueprints": {"tool": "get-blueprints", "results": "results"}}})
+    async with LiveClient(tm, server=server) as client:
+        assert await client.call_raw("get-blueprints") is not None
+        with pytest.raises(ReadOnlyViolation, match="not in the tool map"):
+            await client.call_raw("get-blueprint-routing")  # read-only, but not allowlisted
+        with pytest.raises(ReadOnlyViolation, match="not in the tool map"):
+            await client.call_raw("delete-custom-profile", {"library_item_id": "x"})
+        client.allow_unmapped = True  # discovery mode still never calls write tools
+        with pytest.raises(ReadOnlyViolation, match="looks like a write tool"):
+            await client.call_raw("delete-custom-profile", {"library_item_id": "x"})
+    assert server.calls == ["get-blueprints"]
+
+
+def test_legacy_block_setting_means_all():
+    from iru_orchestrator.config import McpConfig
+
+    cfg = McpConfig(url="https://x", profile_id="p", api_key_ref="env:X", readonly_enforcement="block")
+    assert cfg.readonly_enforcement == "all"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--config", "CFG", "scan", "dev"],
+        ["scan", "dev", "--config", "CFG"],
+        ["scan", "--config", "CFG", "dev"],
+    ],
+)
+def test_cli_config_before_or_after_subcommand(monkeypatch, tmp_path, argv):
+    from iru_orchestrator import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_cmd_scan", lambda args: seen.update(config=args.config, tenant=args.tenant) or 0)
+    argv = [str(tmp_path / "o.yaml") if a == "CFG" else a for a in argv]
+    assert cli.main(argv) == 0
+    assert seen == {"config": tmp_path / "o.yaml", "tenant": "dev"}
+
+
+def test_cli_missing_command_explains(capsys):
+    from iru_orchestrator import cli
+
+    assert cli.main(["--config", "orchestrator.yaml"]) == 2
+    assert "missing a command" in capsys.readouterr().err
+
+
+def test_config_errors_are_explicit(tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+
+    from iru_orchestrator import cli
+    from iru_orchestrator.config import ConfigError, load_settings
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("IRU_ORCH_CONFIG", raising=False)
+    with pytest.raises(ConfigError, match="Config file not found"):
+        load_settings(Path("nope.yaml"))
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("tenants:\n  - name: Dev Tenant\n")
+    with pytest.raises(ConfigError, match="invalid settings"):
+        load_settings(bad)
+    bad.write_text("tenants: [unclosed\n")
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        load_settings(bad)
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("tenants: []\n")
+    with pytest.raises(ConfigError, match="Unknown tenant 'dev' in .*empty.yaml. Configured tenants: none"):
+        load_settings(empty).tenant("dev")
+
+    assert cli.main(["--config", "nope.yaml", "scan", "dev"]) == 2  # clean message, no traceback
+    assert "Config file not found" in capsys.readouterr().err
+
+
+def test_cli_diff_prints_changed_lines(tmp_path, live, make_settings, monkeypatch, capsys):
+
+    from iru_orchestrator import cli, scan
+
+    from .conftest import fake_iru_mcp, write_repo
+
+    repo = write_repo(tmp_path / "repo", live)
+    settings, tenant = make_settings(repo, preview=False)
+    live["scripts"][0]["script"] += "echo console edit\n"
+    original = scan.scan_tenant
+
+    async def scan_with_fake(settings_, tenant_, **kw):
+        return await original(settings_, tenant_, server=fake_iru_mcp(live), **kw)
+
+    monkeypatch.setattr(cli, "load_settings", lambda path: settings)
+    monkeypatch.setattr(scan, "scan_tenant", scan_with_fake)
+
+    assert cli.main(["scan", "test", "--diff"]) == 1
+    out = capsys.readouterr().out
+    assert "content:audit: content differs" in out
+    assert "+echo console edit" in out and "--- repo/audit" in out and "+++ live/audit" in out
+
+    assert cli.main(["scan", "test"]) == 1  # without --diff no content is printed
+    assert "echo console edit" not in capsys.readouterr().out

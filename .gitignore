@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+# local runtime state and secrets
+orchestrator.yaml
+*.db
+.iru-orchestrator/
+discovery/
+.env*
+.DS_Store

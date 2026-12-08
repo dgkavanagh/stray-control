@@ -1,0 +1,237 @@
+"""Orchestrator configuration: run mode, tenants and secret references.
+
+Configuration is read from a YAML file (``orchestrator.yaml``) whose path comes from
+``IRU_ORCH_CONFIG``; ``IRU_ORCH_*`` environment variables override top-level keys.
+
+Secrets are never written in the config file itself. Each credential is a *reference*:
+
+* ``env:NAME``            read from environment variable NAME
+* ``file:/path/to/file``  read from a file (Docker/Kubernetes secrets)
+* ``keyring:service/user`` read from the OS keychain (local mode)
+* ``prompt:Label``        ask on the terminal with echo off (interactive CLI use); the value never
+                          appears in shell history, process arguments or the environment
+"""
+
+from __future__ import annotations
+
+import os
+from enum import StrEnum
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, Field, PrivateAttr, SecretStr, ValidationError, field_validator, model_validator
+
+
+class Mode(StrEnum):
+    LOCAL = "local"
+    SERVER = "server"
+
+
+class ApprovalMode(StrEnum):
+    DIRECT = "direct"
+    PULL_REQUEST = "pull_request"
+
+
+class ResourceType(StrEnum):
+    PROFILE = "profile"
+    SCRIPT = "script"
+    APP = "app"
+
+
+class ConfigError(ValueError):
+    """The orchestrator configuration is missing or invalid."""
+
+
+class SecretRefError(ValueError):
+    """A secret reference could not be resolved."""
+
+
+def resolve_secret(ref: str) -> SecretStr:
+    """Resolve a secret reference (env:/file:/keyring:) to its value."""
+    scheme, _, target = ref.partition(":")
+    if not target:
+        raise SecretRefError(
+            f"Secret reference '{ref}' must look like env:NAME, file:/path, keyring:service/user or prompt:Label"
+        )
+    match scheme:
+        case "env":
+            value = os.environ.get(target)
+            if value is None:
+                raise SecretRefError(f"Environment variable {target} is not set")
+        case "file":
+            try:
+                value = Path(target).read_text(encoding="utf-8").strip()
+            except OSError as error:
+                raise SecretRefError(f"Cannot read secret file {target}: {error}") from error
+        case "prompt":
+            import getpass
+            import sys
+
+            if not sys.stdin.isatty():
+                raise SecretRefError(f"prompt:{target} needs an interactive terminal")
+            value = getpass.getpass(f"{target}: ").strip()
+            if not value:
+                raise SecretRefError(f"No value entered for {target}")
+        case "keyring":
+            try:
+                import keyring  # optional dependency, local mode only
+            except ImportError as error:
+                raise SecretRefError("keyring: references need the 'keyring' package installed") from error
+            service, _, user = target.partition("/")
+            value = keyring.get_password(service, user)
+            if value is None:
+                raise SecretRefError(f"No keychain entry for service={service} user={user}")
+        case _:
+            raise SecretRefError(f"Unknown secret scheme '{scheme}' in '{ref}'")
+    return SecretStr(value)
+
+
+class McpConfig(BaseModel):
+    """Read-only live-state access through the Iru MCP server."""
+
+    url: str = Field(description="https://<tenant>.connect.iru.com/mcp-server/connector/kandji/tools")
+    profile_id: str = Field(description="X-MCP-Profile header value")
+    api_key_ref: str = Field(description="Secret ref for X-API-Key (value includes the sk_live: prefix)")
+    # How to enforce read-only use of the MCP server:
+    #   mapped (default)  every tool in the tool map must be read-only; the client calls nothing else.
+    #                     Use with Iru, which lists every tool whatever the token's permissions.
+    #   all               refuse to run if the server lists ANY write-capable tool (servers that
+    #                     filter their tool list by token permission).
+    #   warn              log write-capable mapped tools but continue (not recommended).
+    readonly_enforcement: Literal["mapped", "all", "warn"] = "mapped"
+
+    @field_validator("readonly_enforcement", mode="before")
+    @classmethod
+    def legacy_block(cls, v: str) -> str:
+        return "all" if v == "block" else v
+
+    @field_validator("url")
+    @classmethod
+    def https_only(cls, v: str) -> str:
+        if not v.startswith("https://"):
+            raise ValueError("MCP url must use https")
+        return v
+
+
+class IructlConfig(BaseModel):
+    """Write access used only by the remediator."""
+
+    tenant_url: str = Field(description="https://<tenant>.api.iru.com")
+    token_ref: str = Field(description="Secret ref for the iructl API token")
+
+
+class RepoConfig(BaseModel):
+    """Where the config-as-code repository lives."""
+
+    path: Path | None = Field(default=None, description="Local checkout of the iructl repo")
+    git_url: str | None = Field(default=None, description="Clone URL (server mode)")
+    branch: str = "main"
+    subdir: str = Field(default="", description="iructl repo root inside the git repo, if not the top level")
+
+    @model_validator(mode="after")
+    def one_source(self) -> RepoConfig:
+        if self.path is None and self.git_url is None:
+            raise ValueError("repo needs either 'path' or 'git_url'")
+        return self
+
+
+class GithubConfig(BaseModel):
+    """PR-mode integration."""
+
+    repository: str = Field(description="owner/name")
+    token_ref: str
+    workflow: str = "iru-remediate.yml"
+    base_branch: str = "main"
+
+
+class TenantConfig(BaseModel):
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    environment: str = "dev"
+    mcp: McpConfig
+    iructl: IructlConfig
+    repo: RepoConfig
+    approval: ApprovalMode = ApprovalMode.DIRECT
+    github: GithubConfig | None = None
+    preview: bool = Field(default=False, description="Enable iructl preview features (Blueprint assignment)")
+    resources: list[ResourceType] = Field(default_factory=lambda: list(ResourceType))
+    scan_interval_minutes: int = Field(default=60, ge=0, description="0 disables scheduled scans")
+    rate_budget_per_hour: int = Field(default=1000, ge=10, le=10_000)
+    tool_map: Path | None = Field(default=None, description="Override the default MCP tool map file")
+
+    @model_validator(mode="after")
+    def pr_mode_needs_github(self) -> TenantConfig:
+        if self.approval is ApprovalMode.PULL_REQUEST and self.github is None:
+            raise ValueError(f"tenant {self.name}: approval=pull_request requires a 'github' section")
+        return self
+
+
+class OidcConfig(BaseModel):
+    issuer: str
+    client_id: str
+    client_secret_ref: str
+    roles_claim: str = "groups"
+    role_map: dict[str, Literal["viewer", "operator", "admin"]] = Field(default_factory=dict)
+
+
+class Settings(BaseModel):
+    mode: Mode = Mode.LOCAL
+    host: str = "127.0.0.1"
+    port: int = 8765
+    database_url: str = "sqlite:///./iru-orchestrator.db"
+    data_dir: Path = Path("./.iru-orchestrator")
+    tool_map: Path = Field(default_factory=lambda: _default_tool_map())
+    oidc: OidcConfig | None = None
+    tenants: list[TenantConfig] = Field(default_factory=list)
+    _source: Path | None = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def server_mode_requirements(self) -> Settings:
+        if self.mode is Mode.SERVER and self.oidc is None:
+            raise ValueError("mode=server requires an 'oidc' section")
+        names = [t.name for t in self.tenants]
+        if len(names) != len(set(names)):
+            raise ValueError("tenant names must be unique")
+        return self
+
+    def tenant(self, name: str) -> TenantConfig:
+        for tenant in self.tenants:
+            if tenant.name == name:
+                return tenant
+        source = f" in {self._source}" if self._source else " (no config file was loaded)"
+        known = ", ".join(t.name for t in self.tenants) or "none"
+        raise ConfigError(f"Unknown tenant '{name}'{source}. Configured tenants: {known}")
+
+
+def _default_tool_map() -> Path:
+    # Shipped inside the package so a wheel install works on its own.
+    return Path(__file__).resolve().parent / "mcp_tool_map.yaml"
+
+
+_ENV_OVERRIDES = {"mode", "host", "port", "database_url", "data_dir", "tool_map"}
+
+
+def load_settings(path: Path | None = None) -> Settings:
+    """Load settings from YAML, then apply IRU_ORCH_* environment overrides."""
+    explicit = path is not None or "IRU_ORCH_CONFIG" in os.environ
+    path = (path or Path(os.environ.get("IRU_ORCH_CONFIG", "orchestrator.yaml"))).expanduser()
+    data: dict = {}
+    if path.exists():
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as error:
+            raise ConfigError(f"{path} is not valid YAML: {error}") from error
+        if not isinstance(data, dict):
+            raise ConfigError(f"{path} must contain YAML settings (a mapping), not {type(data).__name__}")
+    elif explicit:
+        raise ConfigError(f"Config file not found: {path.resolve()} (current folder: {Path.cwd()})")
+    for key in _ENV_OVERRIDES:
+        env_value = os.environ.get(f"IRU_ORCH_{key.upper()}")
+        if env_value:
+            data[key] = env_value
+    try:
+        settings = Settings.model_validate(data)
+    except ValidationError as error:
+        raise ConfigError(f"{path} has invalid settings:\n{error}") from error
+    settings._source = path.resolve() if path.exists() else None
+    return settings

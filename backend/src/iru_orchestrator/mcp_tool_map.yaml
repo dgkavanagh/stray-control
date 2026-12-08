@@ -1,0 +1,63 @@
+# Maps the orchestrator's logical read operations to Iru MCP tool names.
+#
+# VERIFIED against the dev tenant on 2026-12-08 (iru-orch discover: tools.json + structure-only samples).
+#  - Iru lists all 134 tools to every token; permissions are enforced per call (403 inside the envelope).
+#  - Library list tools return full content (mobileconfig, script bodies, app scripts + sha256),
+#    so the get_* tools are only a fallback and are normally never called.
+#  - get-blueprints-list-library-items returns {id, name} only: no assignment-node information, and no
+#    paging argument. Assignment checks are therefore per Blueprint, and a truncated list is an error.
+#
+# Per operation:
+#   tool        MCP tool name
+#   args        arguments; "{id}" / "{blueprint_id}" are substituted
+#   results     dotted path to the list/object inside the (unwrapped) response
+#   pagination  none | offset | page | cursor | token   (see live/tool_map.py)
+
+# Every Iru MCP response is wrapped like this; failures are reported here, not as MCP errors.
+envelope:
+  detect: invocation
+  data: invocation.response
+  outcome: invocation.outcome
+  error_code: invocation.error_code
+  error_message: invocation.error_message
+  status_code: invocation.properties.status_code
+  next_token: invocation.next_token
+  retry_after: invocation.retry_after_seconds
+  error_detail: detail
+
+operations:
+  list_profiles:
+    tool: get-library-custom-profiles
+    results: results
+    pagination: {style: page, param: page, size_param: null}   # max 300 per page; stops when next is null
+  get_profile:
+    tool: get-library-custom-profile
+    args: {library_item_id: "{id}"}
+    results: ""
+  list_scripts:
+    tool: get-library-custom-scripts
+    results: results
+    pagination: {style: page, param: page, size_param: null}
+  get_script:
+    tool: get-library-custom-script
+    args: {library_item_id: "{id}"}
+    results: ""
+  list_apps:
+    tool: get-library-custom-apps
+    results: results
+    pagination: {style: page, param: page, size_param: null}
+  get_app:
+    tool: get-library-custom-app
+    args: {library_item_id: "{id}"}
+    results: ""
+  list_blueprints:
+    tool: get-blueprints
+    results: results
+    pagination: {style: token, param: next_token}   # connector pages automatically (1000/page)
+  list_blueprint_library_items:
+    tool: get-blueprints-list-library-items
+    args: {blueprint_id: "{blueprint_id}"}
+    results: results
+    pagination: {style: none}   # a non-null `next` means truncated -> error, never partial data
+    item_id_field: id
+    node_field: null
