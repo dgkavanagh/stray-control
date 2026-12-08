@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from .api.app import create_app
+from .api.auth import AuthProvider
 from .config import ResourceType, Settings, TenantConfig
 from .drift.models import Action, FieldDiff, Finding, ScanResult, Status
 from .drift.normalize import unified
@@ -91,7 +92,7 @@ def _tenant(name: str, env: str, approval: str) -> TenantConfig:
     )  # fmt: skip
 
 
-def create_demo_app() -> FastAPI:
+def create_demo_app(auth: AuthProvider | None = None) -> FastAPI:
     """An app over a throwaway database seeded with synthetic scan history. Nothing touches a real tenant."""
     workdir = Path(tempfile.mkdtemp(prefix="strayctl-demo-"))
     tenants = [_tenant("demo-dev", "dev", "direct"), _tenant("demo-prod", "prod", "pull_request")]
@@ -108,4 +109,4 @@ def create_demo_app() -> FastAPI:
     async def rescan(_settings: Settings, tenant: TenantConfig) -> ScanResult:
         return demo_result(tenant.name, drifted=tenant.name == "demo-dev", started=datetime.now(UTC))
 
-    return create_app(settings, store=store, scan_fn=rescan)
+    return create_app(settings, store=store, scan_fn=rescan, auth=auth)

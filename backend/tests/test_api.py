@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from stray_control.api.app import create_app
+from stray_control.api.auth import SessionTokenAuth
 from stray_control.cli import main
 from stray_control.scan import scan_tenant
 from stray_control.store.db import Store
@@ -15,7 +16,9 @@ from stray_control.store.models import ScanStatus
 
 from .conftest import BP_MAC, SCRIPT_ID, WIFI_ID, fake_iru_mcp, mobileconfig, write_repo
 
+TOKEN = "test-session-token"
 H = {"X-Strayctl": "1"}
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
 @pytest.fixture
@@ -27,12 +30,16 @@ def drifted(tmp_path, live, make_settings):
     return settings, tenant, live
 
 
-def make_client(settings, live, *, scan_fn=None, store=None):
+def make_client(settings, live, *, scan_fn=None, store=None, auth_headers=AUTH):
     async def fake_scan(s, t):
         return await scan_tenant(s, t, server=fake_iru_mcp(live))
 
-    app = create_app(settings, store=store or Store("sqlite://"), scan_fn=scan_fn or fake_scan)
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765")
+    app = create_app(
+        settings, store=store or Store("sqlite://"), scan_fn=scan_fn or fake_scan, auth=SessionTokenAuth(TOKEN)
+    )
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765", headers=auth_headers
+    )
 
 
 async def wait_done(client: httpx.AsyncClient, scan_id: int) -> dict:
@@ -152,8 +159,8 @@ def test_serve_refuses_non_loopback_in_local_mode(tmp_path, capsys):
 async def test_demo_app_serves_synthetic_history():
     from stray_control.demo import create_demo_app
 
-    transport = httpx.ASGITransport(app=create_demo_app())
-    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as c:
+    transport = httpx.ASGITransport(app=create_demo_app(SessionTokenAuth(TOKEN)))
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765", headers=AUTH) as c:
         tenants = {t["name"]: t for t in (await c.get("/api/tenants")).json()}
         assert set(tenants) == {"demo-dev", "demo-prod"}
         assert tenants["demo-dev"]["latest_scan"]["counts"]["drifted"] == 2
@@ -174,10 +181,45 @@ async def test_paging_parameters_are_accepted():
     """Regression: explicit limit/offset used to 500 (annotations unresolvable under postponed evaluation)."""
     from stray_control.demo import create_demo_app
 
-    transport = httpx.ASGITransport(app=create_demo_app())
-    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as c:
+    transport = httpx.ASGITransport(app=create_demo_app(SessionTokenAuth(TOKEN)))
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765", headers=AUTH) as c:
         scans = await c.get("/api/tenants/demo-dev/scans", params={"limit": 2, "offset": 1})
         assert scans.status_code == 200 and len(scans.json()["items"]) == 2 and scans.json()["total"] == 6
         found = await c.get("/api/scans/1/findings", params={"limit": 1, "offset": 1})
         assert found.status_code == 200 and len(found.json()["items"]) == 1
         assert (await c.get("/api/scans/1/findings", params={"limit": 0})).status_code == 422
+
+
+async def test_api_requires_the_session_token(drifted):
+    settings, _, live = drifted
+    for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": f"Basic {TOKEN}"}):
+        async with make_client(settings, live, auth_headers=headers) as c:
+            for path in ("/api/tenants", "/api/scans/1", "/api/findings/1", "/api/nope"):
+                assert (await c.get(path)).status_code == 401
+            assert (await c.post("/api/tenants/test/scans", headers=H)).status_code == 401
+            assert (await c.get("/api/health")).status_code == 200  # no data; lets the UI detect the server
+    async with make_client(settings, live) as c:
+        assert (await c.get("/api/tenants")).status_code == 200
+
+
+def test_server_mode_needs_an_auth_provider():
+    from stray_control.config import Mode, Settings
+
+    with pytest.raises(ValueError):  # server mode requires oidc first
+        Settings(mode="server")
+    settings = Settings.model_construct(mode=Mode.SERVER)  # skip validation: only the app-level guard is under test
+    with pytest.raises(RuntimeError, match="auth provider"):
+        create_app(settings, store=Store("sqlite://"))
+
+
+async def test_security_headers_and_no_third_party_docs(drifted):
+    settings, _, live = drifted
+    async with make_client(settings, live) as c:
+        for path in ("/api/health", "/api/tenants", "/api/missing", "/"):
+            r = await c.get(path)
+            assert r.headers["x-frame-options"] == "DENY" and r.headers["x-content-type-options"] == "nosniff"
+            assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+            assert "http" not in r.headers["content-security-policy"]  # no third-party origins
+        assert (await c.get("/api/tenants")).headers["cache-control"] == "no-store"
+        for path in ("/api/docs", "/api/openapi.json", "/docs", "/redoc"):
+            assert "swagger" not in (await c.get(path)).text.lower()

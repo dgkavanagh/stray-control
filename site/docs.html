@@ -43,7 +43,7 @@
 <article class="doc sc-prose">
 <div class="sc-eyebrow">Documentation</div>
 <h1 class="sc-h1">Get Stray Control running</h1>
-<p>Local mode runs on your own machine at <code class="mono">http://127.0.0.1:8765</code>, binds to loopback only and has no login. The full reference, including troubleshooting, is in the <a class="sc-link" href="https://github.com/dgkavanagh/stray-control/blob/main/README.md">README</a>.</p>
+<p>Local mode runs on your own machine at <code class="mono">http://127.0.0.1:8765</code>, binds to loopback only and has no login. Each run prints a one-time URL with a random session token, which the app needs for every request. The app serves everything itself, with a strict Content-Security-Policy and no third-party requests. The full reference, including troubleshooting, is in the <a class="sc-link" href="https://github.com/dgkavanagh/stray-control/blob/main/README.md">README</a>.</p>
 
 <h2 id="start">Get started</h2>
 <p>You need <a class="sc-link" href="https://docs.astral.sh/uv/">uv</a>, Node.js 22 or newer, and git. For real scans you also need a local checkout of your iructl repo and an Iru read-only MCP token.</p>
@@ -57,7 +57,7 @@ cd backend &amp;&amp; uv sync</pre></div>
 <p>Demo mode serves synthetic data: no tenant, no config, no network.</p>
 <div class="sc-code"><pre>cd backend
 uv run strayctl serve --demo</pre></div>
-<p>Open <code class="mono">http://127.0.0.1:8765</code>. You will see two made-up tenants with drift to explore. Stop with Ctrl-C.</p>
+<p>Open the <code class="mono">Open:</code> URL that the command prints. You will see two made-up tenants with drift to explore. Stop with Ctrl-C.</p>
 
 <h2 id="connect">Connect your tenant</h2>
 <ol>

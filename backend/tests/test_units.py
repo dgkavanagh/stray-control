@@ -64,6 +64,13 @@ def test_resolve_secret(tmp_path, monkeypatch):
         resolve_secret("env:DOES_NOT_EXIST_X")
     with pytest.raises(SecretRefError):
         resolve_secret("plaintext-token")
+    # A mistyped reference is often the secret itself: it must never be quoted back.
+    for typo in ("sk_live:CANARY123", "CANARY123", "env:sk_live:CANARY123", "nope:CANARY123"):
+        with pytest.raises(SecretRefError) as raised:
+            resolve_secret(typo)
+        assert "CANARY123" not in str(raised.value)
+    with pytest.raises(SecretRefError, match="env:NAME"):
+        resolve_secret("sk_live:CANARY123")
 
 
 def test_prompt_secret(monkeypatch):

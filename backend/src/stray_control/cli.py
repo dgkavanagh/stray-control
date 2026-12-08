@@ -81,6 +81,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from .api.app import create_app
+    from .api.auth import SessionTokenAuth
     from .config import Mode
 
     if args.demo:
@@ -90,8 +91,10 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         if host not in {"127.0.0.1", "localhost", "::1"}:
             print(f"error: the demo only binds to loopback (got {host})", file=sys.stderr)
             return 2
-        print(f"Stray-Control DEMO (synthetic data, no tenant or network) on http://{host}:{port}  (Ctrl-C to stop)")
-        uvicorn.run(create_demo_app(), host=host, port=port, log_level="warning")
+        auth = SessionTokenAuth()
+        print("Stray-Control DEMO (synthetic data, no tenant or network)  (Ctrl-C to stop)")
+        print(f"Open: {_session_url(host, port, auth.token)}", flush=True)
+        uvicorn.run(create_demo_app(auth), host=host, port=port, log_level="warning")
         return 0
 
     settings = load_settings(args.config)
@@ -109,9 +112,17 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         return 2
     if not settings.tenants:
         print("warning: no tenants configured; the app will be empty", file=sys.stderr)
-    print(f"Stray-Control on http://{host}:{port}  (Ctrl-C to stop)")
-    uvicorn.run(create_app(settings), host=host, port=port, log_level="debug" if args.verbose else "warning")
+    auth = SessionTokenAuth()
+    print("Stray-Control  (Ctrl-C to stop)")
+    print(f"Open: {_session_url(host, port, auth.token)}", flush=True)
+    uvicorn.run(create_app(settings, auth=auth), host=host, port=port, log_level="debug" if args.verbose else "warning")
     return 0
+
+
+def _session_url(host: str, port: int, token: str) -> str:
+    """The URL to open: the token is in the fragment, so it is never sent to the server or logged."""
+    shown = f"[{host}]" if ":" in host else host
+    return f"http://{shown}:{port}/#t={token}"
 
 
 def _colour(line: str, enabled: bool) -> str:

@@ -9,11 +9,28 @@ export class ApiError extends Error {
   }
 }
 
+const TOKEN_KEY = "strayctl.token";
+
+/** The session token arrives in the URL fragment (`#t=...`); keep it for this tab and remove it from the address bar. */
+function sessionToken(): string | null {
+  const fromHash = new URLSearchParams(window.location.hash.slice(1)).get("t");
+  if (fromHash) {
+    sessionStorage.setItem(TOKEN_KEY, fromHash);
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+  return sessionStorage.getItem(TOKEN_KEY);
+}
+sessionToken();
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
     // Required by the server on state-changing requests (a foreign web page cannot send it).
-    headers: { "X-Strayctl": "1", ...init?.headers },
+    headers: {
+      "X-Strayctl": "1",
+      ...(sessionToken() ? { Authorization: `Bearer ${sessionToken()}` } : {}),
+      ...init?.headers,
+    },
   });
   if (!response.ok) {
     let detail = response.statusText;

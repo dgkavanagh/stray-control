@@ -17,6 +17,7 @@ Secrets are never written in the config file itself. Each credential is a *refer
 from __future__ import annotations
 
 import os
+import re
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
@@ -73,18 +74,28 @@ def _resolve_onepassword(ref: str) -> SecretStr:
     return SecretStr(value)
 
 
+def _bad_ref_message(ref: str) -> str:
+    """Describe an invalid reference WITHOUT quoting it: a mistyped ref is often the secret itself."""
+    hint = ""
+    if ref.startswith("sk_live:"):
+        hint = " The value looks like the key itself: put it in an environment variable and reference it as env:NAME."
+    return (
+        "Invalid secret reference (not shown). It must look like env:NAME, file:/path, "
+        "op://vault/item/field, keyring:service/user or prompt:Label." + hint
+    )
+
+
 def resolve_secret(ref: str) -> SecretStr:
     """Resolve a secret reference (env:/file:/op://keyring:/prompt:) to its value."""
     if ref.startswith("op://"):
         return _resolve_onepassword(ref)
     scheme, _, target = ref.partition(":")
     if not target:
-        raise SecretRefError(
-            f"Secret reference '{ref}' must look like env:NAME, file:/path, op://vault/item/field, "
-            "keyring:service/user or prompt:Label"
-        )
+        raise SecretRefError(_bad_ref_message(ref))
     match scheme:
         case "env":
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", target):
+                raise SecretRefError(_bad_ref_message(ref))  # not an env var name; may be the secret itself
             value = os.environ.get(target)
             if value is None:
                 raise SecretRefError(f"Environment variable {target} is not set")
@@ -112,7 +123,7 @@ def resolve_secret(ref: str) -> SecretStr:
             if value is None:
                 raise SecretRefError(f"No keychain entry for service={service} user={user}")
         case _:
-            raise SecretRefError(f"Unknown secret scheme '{scheme}' in '{ref}'")
+            raise SecretRefError(_bad_ref_message(ref))
     return SecretStr(value)
 
 

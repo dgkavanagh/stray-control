@@ -43,7 +43,7 @@ site/                  static product site (run `sh site/build.sh`, then open si
 
 The web app shows each tenant's drift, lets you start a scan, and shows repo vs live side by side. It is
 **read-only** (no remediation yet). Local mode runs on your own machine at `http://127.0.0.1:8765`, binds to
-loopback only, and has no login.
+loopback only, and has no login. Each run prints a one-time URL with a random session token (`#t=...`); the API rejects requests without it. The app makes no third-party requests: everything is served from the same origin under a strict Content-Security-Policy, and there are no hosted API docs.
 
 ### 1. Prerequisites
 - [uv](https://docs.astral.sh/uv/) (installs the right Python for you; the project needs Python 3.12)
@@ -72,7 +72,7 @@ the dependencies.
 cd backend
 uv run strayctl serve --demo
 ```
-Open <http://127.0.0.1:8765>. You will see two synthetic tenants with drift to explore. Stop with Ctrl-C.
+Open the `Open:` URL that `strayctl serve` prints (it ends in `#t=<token>`). You will see two synthetic tenants with drift to explore. Stop with Ctrl-C.
 If this works, the install is good.
 
 ### 4. Connect your real tenant
@@ -101,7 +101,7 @@ If this works, the install is good.
    cd backend
    uv run strayctl --config ~/strayctl.yaml serve
    ```
-4. Open <http://127.0.0.1:8765>, click **Scan now** on the tenant card, then use the drift explorer.
+4. Open the `Open:` URL that `strayctl serve` prints, click **Scan now** on the tenant card, then use the drift explorer.
    Click a finding for the side-by-side repo vs live diff.
 
 Notes:

@@ -9,7 +9,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -17,6 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ..config import Mode, Settings, TenantConfig
 from ..store.db import Store
 from ..store.models import ScanStatus
+from .auth import AuthProvider, SessionTokenAuth, make_require_auth
 from .scans import ScanFn, ScanManager, ScanRefused, default_scan
 from .schemas import FindingDetail, FindingSummary, Health, Page, ScanSummary, TenantSummary
 
@@ -25,6 +26,16 @@ log = logging.getLogger(__name__)
 LOCAL_HOSTS = ["127.0.0.1", "localhost", "[::1]", "testserver"]
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 CSRF_HEADER = "x-strayctl"
+# Everything is served from this origin: no third-party scripts, styles, fonts or frames.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 # Module level on purpose: with postponed annotations FastAPI resolves these names from module globals.
@@ -39,7 +50,17 @@ def _version() -> str:
         return "dev"
 
 
-def create_app(settings: Settings, *, store: Store | None = None, scan_fn: ScanFn = default_scan) -> FastAPI:
+def create_app(
+    settings: Settings,
+    *,
+    store: Store | None = None,
+    scan_fn: ScanFn = default_scan,
+    auth: AuthProvider | None = None,
+) -> FastAPI:
+    if auth is None:
+        if settings.mode is Mode.SERVER:
+            raise RuntimeError("server mode needs an auth provider (OIDC is not implemented yet)")
+        auth = SessionTokenAuth()
     store = store or Store(settings.database_url)
     manager = ScanManager(settings, store, scan_fn)
 
@@ -50,8 +71,9 @@ def create_app(settings: Settings, *, store: Store | None = None, scan_fn: ScanF
         yield
         await manager.shutdown()
 
-    app = FastAPI(title="Stray-Control", version=_version(), lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
-                  openapi_url="/api/openapi.json")  # fmt: skip
+    # No interactive docs: Swagger UI would load third-party scripts into this origin.
+    app = FastAPI(title="Stray-Control", version=_version(), lifespan=lifespan, docs_url=None, redoc_url=None,
+                  openapi_url=None)  # fmt: skip
 
     if settings.mode is Mode.LOCAL:
         # No login in local mode, so refuse requests that did not address the loopback interface
@@ -63,6 +85,15 @@ def create_app(settings: Settings, *, store: Store | None = None, scan_fn: ScanF
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and CSRF_HEADER not in request.headers:
             return JSONResponse({"detail": f"Missing {CSRF_HEADER} header"}, status_code=403)
         return await call_next(request)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     def tenant_or_404(name: str) -> TenantConfig:
         for tenant in settings.tenants:
@@ -85,9 +116,11 @@ def create_app(settings: Settings, *, store: Store | None = None, scan_fn: ScanF
             latest_completed_scan=ScanSummary.of(done) if done else None,
         )  # fmt: skip
 
-    api = APIRouter(prefix="/api")
+    app.state.auth = auth
+    public = APIRouter(prefix="/api")
+    api = APIRouter(prefix="/api", dependencies=[Depends(make_require_auth(auth))])
 
-    @api.get("/health")
+    @public.get("/health")
     def health() -> Health:
         return Health(status="ok", version=_version(), mode=settings.mode.value)
 
@@ -150,6 +183,7 @@ def create_app(settings: Settings, *, store: Store | None = None, scan_fn: ScanF
     def api_not_found(rest: str) -> None:
         raise HTTPException(404, "Not found")
 
+    app.include_router(public)
     app.include_router(api)
 
     if WEB_DIR.joinpath("index.html").exists():
