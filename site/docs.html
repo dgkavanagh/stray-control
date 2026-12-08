@@ -70,10 +70,10 @@ uv run strayctl --config ~/strayctl.yaml serve</pre></div>
 <div class="sc-callout sc-callout--note" style="margin-top:var(--sc-space-4)"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"/><path d="M8 7.2V11M8 4.9V5.4"/></svg><div><b>Keep scan history private.</b> The database holds the changed lines of tenant content. <code class="mono">*.db</code> is git-ignored, but treat the file as sensitive.</div></div>
 
 <h2 id="scan">Scan from the CLI</h2>
-<div class="sc-code"><pre>STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev            # summary
-STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --diff     # changed lines
-STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --json     # full findings</pre></div>
-<p>Exit codes: <code class="mono">0</code> in sync, <code class="mono">1</code> drift found, <code class="mono">2</code> configuration error, <code class="mono">3</code> some data could not be read. <code class="mono">--diff</code> prints item content, so take care when sharing the output.</p>
+<div class="sc-code"><pre>STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev
+STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --diff
+STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --json</pre></div>
+<p>The first command prints a summary, the second adds the changed lines and the third prints the full findings. Exit codes: <code class="mono">0</code> in sync, <code class="mono">1</code> drift found, <code class="mono">2</code> configuration error, <code class="mono">3</code> some data could not be read. <code class="mono">--diff</code> prints item content, so take care when sharing the output.</p>
 
 <h2 id="statuses">Finding statuses</h2>
 <div class="sc-card sc-card--flush"><div class="sc-tablewrap"><table class="sc-table">

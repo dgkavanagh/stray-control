@@ -56,9 +56,11 @@ root.
 git clone https://github.com/dgkavanagh/stray-control.git
 cd stray-control
 
-cd frontend && npm ci && npm run build && cd ..   # writes the UI into backend/src/stray_control/web/
-cd backend && uv sync && cd ..                    # creates backend/.venv and installs dependencies
+cd frontend && npm ci && npm run build && cd ..
+cd backend && uv sync && cd ..
 ```
+The first line builds the UI into `backend/src/stray_control/web/`. The second creates `backend/.venv` and installs
+the dependencies.
 `uv run` and `npm run` must be run **inside `backend/` and `frontend/`** respectively, because that is where
 `pyproject.toml` and `package.json` live.
 
@@ -82,8 +84,9 @@ If this works, the install is good.
 2. **Put the MCP key in your shell without writing it to history**, in the same terminal you start the
    server from:
    ```sh
-   read -rs IRU_MCP_KEY && export IRU_MCP_KEY    # paste the sk_live:... key, press Enter (nothing is echoed)
+   read -rs IRU_MCP_KEY && export IRU_MCP_KEY
    ```
+   Paste the `sk_live:...` key and press Enter. Nothing is echoed.
    Other options: a file readable only by you (`file:/path/to/key`), or **1Password** with
    `api_key_ref: "op://<vault>/<item>/<field>"`. For 1Password install the
    [`op` CLI](https://developer.1password.com/docs/cli), sign in (or enable the desktop-app integration), and
@@ -130,11 +133,11 @@ Notes:
 
 ### Development
 ```sh
-cd backend && uv run pytest && uv run ruff check && uv run ruff format --check
-cd frontend && npm test && npm run typecheck
-# UI with hot reload: run `uv run strayctl serve` (port 8765) and, in frontend/, `npm run dev`
-# (http://127.0.0.1:5173 proxies /api to the server)
+(cd backend && uv run pytest && uv run ruff check && uv run ruff format --check)
+(cd frontend && npm test && npm run typecheck)
 ```
+For the UI with hot reload, run `uv run strayctl serve` (port 8765) in `backend/` and `npm run dev` in `frontend/`.
+Open <http://127.0.0.1:5173>, which proxies `/api` to the server.
 To build a wheel to copy to another machine: build the UI first, then `cd backend && rm -rf dist && uv build
 --wheel`. Run it without cloning: `uvx --python 3.12 --from ./stray_control-<version>-py3-none-any.whl
 strayctl --config ~/strayctl.yaml serve` (bump `version` in `backend/pyproject.toml` on each rebuild so uvx does
@@ -173,11 +176,12 @@ for servers that filter their tool list by permission), or `warn` (not recommend
 
 ## Scan
 ```sh
-cp config/strayctl.example.yaml strayctl.yaml   # edit tenants
+cp config/strayctl.example.yaml strayctl.yaml
 cd backend
-STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev           # human summary
-STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --json    # full findings
+STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev
+STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --json
 ```
+Edit the tenants in `strayctl.yaml` first. The first scan prints a summary and the second prints the full findings.
 Exit codes: `0` = in sync, `1` = drift found, `2` = configuration error, `3` = some data could not be read.
 
 ### Finding statuses
