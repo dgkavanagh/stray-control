@@ -34,24 +34,104 @@ config/
   strayctl.example.yaml  tenant config example
 ```
 
-## Web app (local mode, read-only)
-```sh
-cd frontend && npm ci && npm run build   # writes the UI into the Python package
-cd ../backend && uv run strayctl --config ../strayctl.yaml serve   # http://127.0.0.1:8765
-```
-Local mode binds to loopback only and has no login. The dashboard shows each tenant, "Scan now" starts a
-scan, the drift explorer filters findings, and each finding shows repo vs live side by side. Scans started
-from the web app need an `env:`, `file:` or `keyring:` MCP key (not `prompt:`). For UI development run
-`uvicorn`-backed `strayctl serve` and `npm run dev` in `frontend/` (proxies `/api`). Scan history is
-stored in `database_url` (SQLite by default; install the `postgres` extra for PostgreSQL). The database
-holds changed lines of tenant content, so keep it private.
+## Set up the web app (local mode)
 
-## Setup
+The web app shows each tenant's drift, lets you start a scan, and shows repo vs live side by side. It is
+**read-only** (no remediation yet). Local mode runs on your own machine at `http://127.0.0.1:8765`, binds to
+loopback only, and has no login.
+
+### 1. Prerequisites
+- [uv](https://docs.astral.sh/uv/) (installs the right Python for you; the project needs Python 3.12)
+- Node.js 22 or newer with npm (only to build the UI once)
+- git
+- For real scans: a local checkout of your iructl config repo, and an Iru **read-only MCP** token (see
+  [Phase 0](#phase-0-discover-your-tenants-mcp-tools) for how to create one)
+
+### 2. Get the code and build the UI
+The built UI is not stored in git, so a fresh clone needs one build step. Run each block from the repository
+root.
+```sh
+git clone https://github.com/dgkavanagh/stray-control.git
+cd stray-control
+
+cd frontend && npm ci && npm run build && cd ..   # writes the UI into backend/src/stray_control/web/
+cd backend && uv sync && cd ..                    # creates backend/.venv and installs dependencies
+```
+`uv run` and `npm run` must be run **inside `backend/` and `frontend/`** respectively, because that is where
+`pyproject.toml` and `package.json` live.
+
+### 3. Try it with demo data (no tenant, config or network)
 ```sh
 cd backend
-uv sync
-uv run pytest            # 25 tests: a real iructl repo vs an in-process fake Iru MCP server
+uv run strayctl serve --demo
 ```
+Open <http://127.0.0.1:8765>. You will see two synthetic tenants with drift to explore. Stop with Ctrl-C.
+If this works, the install is good.
+
+### 4. Connect your real tenant
+1. **Create a config file** outside the repository so it is never committed, for example `~/strayctl.yaml`.
+   Start from `config/strayctl.dev-template.yaml` and edit:
+   - `mcp.url`: your tenant's MCP URL (EU tenants use `connect.eu.iru.com`; drop `.eu` for US)
+   - `mcp.profile_id`: the `X-MCP-Profile` value
+   - `mcp.api_key_ref`: **`env:IRU_MCP_KEY`**. The web app cannot use `prompt:` (it has no terminal to ask
+     on, and the scan would fail)
+   - `repo.path`: the folder of your iructl repo, e.g. `~/iru-config`
+   - `preview: true` if your repo declares Blueprint assignments (`ensure_blueprints`)
+2. **Put the MCP key in your shell without writing it to history**, in the same terminal you start the
+   server from:
+   ```sh
+   read -rs IRU_MCP_KEY && export IRU_MCP_KEY    # paste the sk_live:... key, press Enter (nothing is echoed)
+   ```
+   (Or save it in a file readable only by you and use `file:/path/to/key`.)
+3. **Start the server** from `backend/`:
+   ```sh
+   cd backend
+   uv run strayctl --config ~/strayctl.yaml serve
+   ```
+4. Open <http://127.0.0.1:8765>, click **Scan now** on the tenant card, then use the drift explorer.
+   Click a finding for the side-by-side repo vs live diff.
+
+Notes:
+- **Where data is stored.** Scan history goes to `database_url` (default `sqlite:///./stray-control.db`, a file
+  in the folder you start the server from). It contains the changed lines of tenant content, so keep it
+  private. `*.db` is git-ignored. Set an absolute path in the config to keep one history regardless of the
+  folder you start from.
+- **Repo state.** The scan reads the repo's checked-out files. Run `git pull` (and `iructl pull` if you want
+  console changes captured) first, and keep the working tree clean: the scan shows "uncommitted changes" if
+  it is not.
+- **Offline.** The server and UI need no internet. You can browse saved scans offline; a new scan needs to
+  reach the MCP endpoint.
+- **Postgres** (optional): `uv sync --extra postgres`, then `database_url: postgresql://user:pass@host/db`.
+  Prefer an environment variable (`STRAYCTL_DATABASE_URL`) over putting the password in the file.
+- **Another port or config**: `strayctl serve --port 9000`; `STRAYCTL_CONFIG=~/strayctl.yaml` replaces
+  `--config`. Local mode refuses any host other than loopback.
+
+### Troubleshooting
+| Symptom | Fix |
+|---|---|
+| `strayctl: command not found` | It is not installed globally. Run `uv run strayctl ...` from `backend/`. |
+| `Failed to spawn: strayctl` or "not a Python project" | You are in the wrong folder. `cd backend`. |
+| `npm error ... package.json` | Run npm in `frontend/`. |
+| Browser shows a blank page or `{"detail":"Not Found"}` | The UI was not built. Run `npm ci && npm run build` in `frontend/`, then restart the server. |
+| Errors after updating the code | Stop the server (Ctrl-C) and start it again; a running server keeps the old code. |
+| "Config file not found" | Pass `--config <path>` or set `STRAYCTL_CONFIG`. |
+| Scan fails: "needs an interactive terminal" / "prompt:" | Change `api_key_ref` to `env:NAME` or `file:/path` (see step 4). |
+| Scan fails: "Environment variable ... is not set" | Export the key in the same terminal that runs the server. |
+| Scan fails with HTTP 401 | You used the API token; the MCP **X-API-Key** (`sk_live:...`) is a different value. |
+| Dashboard is empty | No tenants in the config, or you started with the wrong `--config`. |
+| Port already in use | Another server is running. Stop it or use `--port`. |
+
+### Development
+```sh
+cd backend && uv run pytest && uv run ruff check && uv run ruff format --check
+cd frontend && npm test && npm run typecheck
+# UI with hot reload: run `uv run strayctl serve` (port 8765) and, in frontend/, `npm run dev`
+# (http://127.0.0.1:5173 proxies /api to the server)
+```
+To build a wheel to copy to another machine: build the UI first, then `cd backend && rm -rf dist && uv build
+--wheel`. Run it without cloning: `uvx --python 3.12 --from ./stray_control-<version>-py3-none-any.whl
+strayctl --config ~/strayctl.yaml serve` (bump `version` in `backend/pyproject.toml` on each rebuild so uvx does
+not reuse a cached copy).
 
 ## Phase 0: discover your tenant's MCP tools
 1. In Iru, go to **Access > API tokens > Add Token**, turn on **Enable MCP**, and grant **GET permissions
