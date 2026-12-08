@@ -27,6 +27,11 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 CSRF_HEADER = "x-strayctl"
 
 
+# Module level on purpose: with postponed annotations FastAPI resolves these names from module globals.
+Limit = Annotated[int, Query(ge=1, le=500)]
+Offset = Annotated[int, Query(ge=0)]
+
+
 def _version() -> str:
     try:
         return version("stray-control")
@@ -81,8 +86,6 @@ def create_app(settings: Settings, *, store: Store | None = None, scan_fn: ScanF
         )  # fmt: skip
 
     api = APIRouter(prefix="/api")
-    Limit = Annotated[int, Query(ge=1, le=500)]
-    Offset = Annotated[int, Query(ge=0)]
 
     @api.get("/health")
     def health() -> Health:

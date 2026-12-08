@@ -168,3 +168,16 @@ async def test_demo_app_serves_synthetic_history():
 
 def test_demo_refuses_non_loopback(capsys):
     assert main(["serve", "--demo", "--host", "0.0.0.0"]) == 2
+
+
+async def test_paging_parameters_are_accepted():
+    """Regression: explicit limit/offset used to 500 (annotations unresolvable under postponed evaluation)."""
+    from stray_control.demo import create_demo_app
+
+    transport = httpx.ASGITransport(app=create_demo_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as c:
+        scans = await c.get("/api/tenants/demo-dev/scans", params={"limit": 2, "offset": 1})
+        assert scans.status_code == 200 and len(scans.json()["items"]) == 2 and scans.json()["total"] == 6
+        found = await c.get("/api/scans/1/findings", params={"limit": 1, "offset": 1})
+        assert found.status_code == 200 and len(found.json()["items"]) == 1
+        assert (await c.get("/api/scans/1/findings", params={"limit": 0})).status_code == 422
