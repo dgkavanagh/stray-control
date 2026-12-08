@@ -34,6 +34,7 @@
 <a href="#start">Get started</a>
 <a href="#demo">Try the demo</a>
 <a href="#connect">Connect your tenant</a>
+<a href="#keys">Keys and permissions</a>
 <a href="#scan">Scan from the CLI</a>
 <a href="#statuses">Finding statuses</a>
 <a href="#readonly">Read-only access</a>
@@ -68,6 +69,24 @@ uv run strayctl serve --demo</pre></div>
 <div class="sc-code"><pre>cd backend
 uv run strayctl --config ~/strayctl.yaml serve</pre></div>
 <div class="sc-callout sc-callout--note" style="margin-top:var(--sc-space-4)"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"/><path d="M8 7.2V11M8 4.9V5.4"/></svg><div><b>Keep scan history private.</b> The database holds the changed lines of tenant content. <code class="mono">*.db</code> is git-ignored, but treat the file as sensitive.</div></div>
+
+<h2 id="keys">Keys and permissions</h2>
+<p>Stray Control uses two different Iru credentials. Grant each only what is listed here.</p>
+<div class="sc-card sc-card--flush"><div class="sc-tablewrap"><table class="sc-table">
+<thead><tr><th>Resource</th><th>MCP key (scans)</th><th>iructl API token (remediation)</th></tr></thead>
+<tbody>
+<tr><td>Custom Profiles</td><td>List, Get</td><td>List, Create, Update</td></tr>
+<tr><td>Custom Scripts</td><td>List, Get</td><td>List, Create, Update</td></tr>
+<tr><td>Custom Apps</td><td>List, Get</td><td>List, Get, Create, Update, Upload</td></tr>
+<tr><td>Self Service categories</td><td>List</td><td>List, only to publish apps or scripts to Self Service</td></tr>
+<tr><td>Blueprints</td><td>List Blueprints</td><td>List Blueprints and Assign Library Item, only for Blueprint assignments (iructl preview)</td></tr>
+<tr><td>Delete, on any item</td><td>None</td><td>None. Stray Control never deletes.</td></tr>
+</tbody></table></div></div>
+<ul class="bul">
+<li><strong>MCP key.</strong> Create it under Access, then API tokens, with Enable MCP on. It needs read permissions only (List and Get). A scan never writes.</li>
+<li><strong>iructl API token.</strong> A normal Iru API token, set as <code class="mono">token_ref</code> under <code class="mono">iructl:</code>. Scans do not use it. It is for the remediation runner, which is not built yet, so you can leave it unset today. The list follows <a class="sc-link" href="https://github.com/kandji-inc/iructl/wiki/Token-Permissions">iructl&rsquo;s token permissions</a> and leaves out the Delete permissions it also offers.</li>
+<li>The two values are not interchangeable. Using the API token as the MCP key gives HTTP 401.</li>
+</ul>
 
 <h2 id="scan">Scan from the CLI</h2>
 <div class="sc-code"><pre>STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev

@@ -162,6 +162,26 @@ not reuse a cached copy).
    - `tools.json` and `samples/`: the real tool names and response shapes.
    - `mcp_tool_map.draft.yaml`: compare with `backend/src/stray_control/mcp_tool_map.yaml`.
 
+## Keys and permissions
+Stray Control uses two different Iru credentials. Grant each only what is listed here.
+
+| Resource | MCP key (`X-API-Key`, used by scans) | iructl API token (used for remediation) |
+|---|---|---|
+| Custom Profiles | List, Get | List, Create, Update |
+| Custom Scripts | List, Get | List, Create, Update |
+| Custom Apps | List, Get | List, Get, Create, Update, Upload |
+| Self Service categories | List | List, only to publish apps or scripts to Self Service |
+| Blueprints | List Blueprints | List Blueprints and Assign Library Item, only for Blueprint assignments (iructl preview) |
+| Delete, on any item | None | None. Stray Control never deletes. |
+
+- **MCP key:** create it under **Access > API tokens** with **Enable MCP** on. It needs read permissions only
+  (`List` and `Get`). A scan never writes.
+- **iructl API token:** a normal Iru API token, set as `token_ref` under `iructl:` in the config. Scans do not use
+  it. It is for the remediation runner, which is not built yet, so you can leave it unset today. The list above
+  follows [iructl's token permissions](https://github.com/kandji-inc/iructl/wiki/Token-Permissions) and leaves out
+  the Delete permissions it also offers.
+- The two values are not interchangeable. Using the API token as the MCP key gives HTTP 401.
+
 ## How read-only access is enforced
 Iru's MCP server lists all 134 tools (59 of which can write) to every token, so the tool list can't
 prove a token is read-only. Two independent controls apply:
