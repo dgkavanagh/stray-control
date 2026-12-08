@@ -83,6 +83,17 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     from .api.app import create_app
     from .config import Mode
 
+    if args.demo:
+        from .demo import create_demo_app
+
+        host, port = args.host or "127.0.0.1", args.port or 8765
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            print(f"error: the demo only binds to loopback (got {host})", file=sys.stderr)
+            return 2
+        print(f"Stray-Control DEMO (synthetic data, no tenant or network) on http://{host}:{port}  (Ctrl-C to stop)")
+        uvicorn.run(create_demo_app(), host=host, port=port, log_level="warning")
+        return 0
+
     settings = load_settings(args.config)
     host = args.host or settings.host
     port = args.port or settings.port
@@ -179,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("serve", parents=[common], help="Run the web app (API + UI) on this machine")
     v.add_argument("--host", help="Bind address (default from config, 127.0.0.1)")
     v.add_argument("--port", type=int, help="Port (default from config, 8765)")
+    v.add_argument("--demo", action="store_true", help="Serve synthetic data: no config, tenant or network needed")
     v.set_defaults(func=_cmd_serve)
 
     args = parser.parse_args(argv)

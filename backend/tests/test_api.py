@@ -147,3 +147,24 @@ def test_serve_refuses_non_loopback_in_local_mode(tmp_path, capsys):
     cfg.write_text("mode: local\n")
     assert main(["--config", str(cfg), "serve", "--host", "0.0.0.0"]) == 2
     assert "loopback" in capsys.readouterr().err
+
+
+async def test_demo_app_serves_synthetic_history():
+    from stray_control.demo import create_demo_app
+
+    transport = httpx.ASGITransport(app=create_demo_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as c:
+        tenants = {t["name"]: t for t in (await c.get("/api/tenants")).json()}
+        assert set(tenants) == {"demo-dev", "demo-prod"}
+        assert tenants["demo-dev"]["latest_scan"]["counts"]["drifted"] == 2
+        assert tenants["demo-prod"]["latest_scan"]["counts"] == {"in_sync": 2}
+        started = await c.post("/api/tenants/demo-dev/scans", headers=H)
+        assert (await wait_done(c, started.json()["id"]))["status"] == "completed"
+        scan_id = tenants["demo-dev"]["latest_scan"]["id"]
+        drift = (await c.get(f"/api/scans/{scan_id}/findings", params={"drift_only": True})).json()
+        detail = (await c.get(f"/api/findings/{drift['items'][0]['id']}")).json()
+        assert detail["diffs"][-1]["text_diff"]
+
+
+def test_demo_refuses_non_loopback(capsys):
+    assert main(["serve", "--demo", "--host", "0.0.0.0"]) == 2
