@@ -100,3 +100,8 @@ h3.sc-h3 { font-size: var(--sc-text-lg); }
 .sc .doc h2 + *, .sc .doc h3 + * { margin-top: var(--sc-space-3); }
 .sc-prose code { font-size: 0.85em; }
 .sc .section-lede code, .sc .check-list code, .sc .status-list code, .sc .step code { font-family: var(--sc-font-mono); font-size: 0.9em; }
+
+.beta { background: var(--sc-state-drifted-bg); border-bottom: 1px solid var(--sc-state-drifted-border); font-size: var(--sc-text-sm); }
+.beta .wrap { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sc-space-3); padding-top: var(--sc-space-2); padding-bottom: var(--sc-space-2); color: var(--sc-text); }
+.beta-tag { font: var(--sc-weight-semibold) var(--sc-text-xs)/1 var(--sc-font-mono); letter-spacing: var(--sc-tracking-caps); text-transform: uppercase; color: var(--sc-state-drifted-fg); }
+.sc-sitenav { top: 0; }

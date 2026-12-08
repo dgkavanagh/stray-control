@@ -2,6 +2,9 @@
 
 **Config-drift detection and remediation for Iru.** The command is `strayctl`.
 
+> **Early beta.** Stray Control is in development and may change or break. Use it at your own risk. The author
+> assumes no responsibility for the results. It is provided as is, without warranty, under the [MIT licence](LICENSE).
+
 > **Unofficial project.** Stray-Control is an independent open-source tool. It is not affiliated with,
 > endorsed by, or sponsored by Iru, Inc. "Iru" and "Kandji" are trademarks of their respective owners
 > and are used here only to describe compatibility.
