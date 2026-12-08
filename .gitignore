@@ -14,3 +14,8 @@ discovery/
 .DS_Store
 backend/src/stray_control/web/
 *.tsbuildinfo
+
+# site build output
+site/branding/
+site/fonts/
+_site/

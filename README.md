@@ -32,6 +32,8 @@ backend/src/stray_control/
   mcp_tool_map.yaml    verified Iru MCP tool map (shipped in the package)
 config/
   strayctl.example.yaml  tenant config example
+branding/              design tokens and component CSS shared by the app and the site
+site/                  static product site (run `sh site/build.sh`, then open site/index.html)
 ```
 
 ## Set up the web app (local mode)

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stray Control: drift detection for Iru tenants</title>
+<meta name="description" content="Stray Control compares your live Iru tenant with your iructl config repo and shows what has strayed. Open source, read-only, MIT licensed.">
+<meta property="og:title" content="Stray Control: drift detection for Iru tenants">
+<meta property="og:description" content="Stray Control compares your live Iru tenant with your iructl config repo and shows what has strayed. Open source, read-only, MIT licensed.">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="branding/tokens.css">
+<link rel="stylesheet" href="branding/components.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="sc" data-density="comfortable">
+<a class="skip" href="#main">Skip to content</a>
+<header class="sc-sitenav">
+<div class="wrap">
+<a class="wordmark" href="index.html" aria-label="Stray Control home"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7" fill="#1B1F1A"/><path d="M9 7.5H20V18.5" fill="none" stroke="#ECEFE7" stroke-width="3" stroke-linecap="butt" stroke-linejoin="miter"/><circle cx="20" cy="22.3" r="3.8" fill="#BCD84C"/></svg><span>stray control</span></a>
+<nav aria-label="Primary">
+<a href="index.html#how" aria-current="page">How it works</a>
+<a href="docs.html">Docs</a>
+<a href="https://github.com/dgkavanagh/stray-control">GitHub</a>
+</nav>
+<span class="grow"></span>
+<a class="sc-btn sc-btn--secondary hide-sm" href="https://github.com/dgkavanagh/stray-control"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M6 13.5V11.5C4 12 3.4 10.8 3 10M10 13.5V11.2C10 10.6 10.1 10.3 10.5 10 12.5 9.8 13.5 9 13.5 7 13.5 6.4 13.3 5.9 12.9 5.5 13.1 4.9 13.1 4.2 12.8 3.5 12.8 3.5 12.1 3.5 11 4.3 9.7 4 8.3 4 7 4.3 5.9 3.5 5.2 3.5 5.2 3.5 4.9 4.2 5.1 5 4.7 5.4 4.5 6 4.5 6.5 4.5 8.5 5.5 9.8 7.5 10 7.8 10.3 8 10.6 8 11.2V13.5"/></svg>Star on GitHub</a>
+</div>
+</header>
+<main id="main">
+
+<section class="band hero">
+<div class="wrap">
+<div class="sc-eyebrow eyebrow">Open source &middot; MIT &middot; for Iru</div>
+<h1 class="display">Know what changed in your MDM. Before your users do.</h1>
+<p class="lede">Stray Control compares your live Iru tenant with your config repo and shows exactly what has strayed. It reads with a read-only token and changes nothing.</p>
+<div class="cta">
+<a class="sc-btn sc-btn--primary sc-btn--lg" href="docs.html#start">Get started<svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M2 8H13M9 4 13 8 9 12"/></svg></a>
+<a class="sc-btn sc-btn--secondary sc-btn--lg" href="https://github.com/dgkavanagh/stray-control"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M6 13.5V11.5C4 12 3.4 10.8 3 10M10 13.5V11.2C10 10.6 10.1 10.3 10.5 10 12.5 9.8 13.5 9 13.5 7 13.5 6.4 13.3 5.9 12.9 5.5 13.1 4.9 13.1 4.2 12.8 3.5 12.8 3.5 12.1 3.5 11 4.3 9.7 4 8.3 4 7 4.3 5.9 3.5 5.2 3.5 5.2 3.5 4.9 4.2 5.1 5 4.7 5.4 4.5 6 4.5 6.5 4.5 8.5 5.5 9.8 7.5 10 7.8 10.3 8 10.6 8 11.2V13.5"/></svg>View on GitHub</a>
+</div>
+<p class="meta-line">strayctl &middot; local web app &middot; no account &middot; no telemetry</p>
+</div>
+<div class="field-art" aria-hidden="true">
+<svg viewBox="0 0 1120 170" preserveAspectRatio="xMidYMid slice">
+<g class="track"><line x1="0" y1="40" x2="1120" y2="40"/><line x1="0" y1="80" x2="1120" y2="80"/><line x1="0" y1="120" x2="1120" y2="120"/><line x1="0" y1="160" x2="1120" y2="160"/></g>
+<path class="ghost" d="M560 80H860"/>
+<path class="stray" d="M0 80H560V120H860"/>
+<circle class="hollow" cx="860" cy="80" r="7"/>
+<circle class="node" cx="860" cy="120" r="8"/>
+</svg>
+</div>
+</section>
+
+<section class="band" id="why">
+<div class="wrap">
+<div class="sc-eyebrow eyebrow">The problem</div>
+<h2 class="sc-h2">Your repo says one thing. Your tenant says another.</h2>
+<p class="section-lede">Config as code only helps while the tenant still matches the code. A change in the console, a profile edited by hand, an item nobody added to the repo: each one is drift, and none of it announces itself.</p>
+<div class="grid grid-3">
+<div class="point"><h3 class="sc-h3">Specific</h3><p>Every finding names the item, its type and its ID, then shows the lines that differ.</p></div>
+<div class="point"><h3 class="sc-h3">Calm</h3><p>It says what happened, then what to do. No alarms, no scores, no dashboards that shout.</p></div>
+<div class="point"><h3 class="sc-h3">Evidence</h3><p>A side-by-side diff of expected against actual, in the same mono type as your config.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="how">
+<div class="wrap">
+<div class="sc-eyebrow eyebrow">How it works</div>
+<h2 class="sc-h2">Read, compare, show.</h2>
+<div class="grid grid-3">
+<div class="step"><div class="num">01</div><h3 class="sc-h3">Read</h3><p>Stray Control reads profiles, scripts, apps and Blueprint assignments from the Iru MCP server, using a token that can only list and get.</p></div>
+<div class="step"><div class="num">02</div><h3 class="sc-h3">Compare</h3><p>It loads your <a class="sc-link" href="https://github.com/kandji-inc/iructl">iructl</a> repo with iructl&rsquo;s own models and compares each item, field by field, ignoring formatting-only differences.</p></div>
+<div class="step"><div class="num">03</div><h3 class="sc-h3">Show</h3><p>Findings land in a local web app and in the CLI. Open any one for the diff. The exit code tells your scripts whether drift was found.</p></div>
+</div>
+<div class="sc-term" role="img" aria-label="Example strayctl scan output">
+<div class="sc-term__bar"><i></i><i></i><i></i><span>strayctl &middot; example output</span></div>
+<pre><span class="d">$</span> <span class="w">strayctl --config strayctl.yaml scan dev</span>
+Tenant dev  repo 4f9c2ab01d
+  drifted=2  in_sync=140  unmanaged=1  mcp_calls=38
+  [<span class="o">drifted</span>] profile FileVault enforcement (7c1e5d2a&hellip;) -&gt; push
+  [<span class="o">drifted</span>] script Set Timezone (0b94e3f1&hellip;) -&gt; push
+  [<span class="b">unmanaged</span>] profile Guest Wi-Fi (a2d07c88&hellip;) -&gt; import
+<span class="d">$</span> <span class="w">echo $?</span>
+1</pre>
+</div>
+</div>
+</section>
+
+<section class="band" id="explorer">
+<div class="wrap">
+<div class="sc-eyebrow eyebrow">The drift explorer</div>
+<h2 class="sc-h2">See the change, not a summary of it.</h2>
+<p class="section-lede">Filter by state, search by name or ID, then open a finding. The diff puts expected on the left and actual on the right, with the changed words marked by shape as well as colour.</p>
+<div class="preview">
+<div class="pillrow"><span class="sc-pill sc-pill--changed"><svg class="ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M8 1.8 14.2 8 8 14.2 1.8 8Z"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/></svg><span>Changed</span></span><span class="sc-pill sc-pill--removed"><svg class="ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="M5 8H11"/></svg><span>Removed</span></span><span class="sc-pill sc-pill--added"><svg class="ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><rect x="2.25" y="2.25" width="11.5" height="11.5"/><path d="M8 5V11M5 8H11"/></svg><span>Added</span></span><span class="sc-pill sc-pill--synced"><svg class="ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"/><path d="M5 8.2 7.2 10.4 11 5.8"/></svg><span>In sync</span></span></div>
+<div class="sc-card sc-card--flush">
+<div class="sc-diffhead"><div><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M2 11.5H14"/><path d="M2 5H9"/><circle cx="12" cy="5" r="1.5"/></svg><span>Expected &middot; repo 4f9c2ab</span></div><div><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M2 5V2H5M11 2H14V5M14 11V14H11M5 14H2V11"/><path d="M2 8H14"/></svg><span>Actual &middot; acme-prod</span></div></div>
+<div class="sc-tablewrap">
+<table class="sc-diff" aria-label="Example: expected versus actual configuration">
+<colgroup><col class="ln"><col><col class="ln"><col></colgroup>
+<tbody>
+<tr class="ctx"><td class="ln l">1</td><td class="l"><span class="mk"> </span>payload: com.apple.MCX.FileVault2</td><td class="ln r sep">1</td><td class="r"><span class="mk"> </span>payload: com.apple.MCX.FileVault2</td></tr>
+<tr class="ctx"><td class="ln l">2</td><td class="l"><span class="mk"> </span>  Enable: On</td><td class="ln r sep">2</td><td class="r"><span class="mk"> </span>  Enable: On</td></tr>
+<tr class="chg"><td class="ln l">3</td><td class="l"><span class="mk" aria-label="removed">&minus;</span>  Defer: <span class="wd">false</span></td><td class="ln r sep">3</td><td class="r"><span class="mk" aria-label="added">+</span>  Defer: <span class="wd">true</span></td></tr>
+<tr class="chg"><td class="ln l">4</td><td class="l"><span class="mk" aria-label="removed">&minus;</span>  DeferForceAtUserLoginMaxBypassAttempts: <span class="wd">0</span></td><td class="ln r sep">4</td><td class="r"><span class="mk" aria-label="added">+</span>  DeferForceAtUserLoginMaxBypassAttempts: <span class="wd">5</span></td></tr>
+<tr class="ctx"><td class="ln l">5</td><td class="l"><span class="mk"> </span>  ShowRecoveryKey: false</td><td class="ln r sep">5</td><td class="r"><span class="mk"> </span>  ShowRecoveryKey: false</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+<p class="meta-line">Example with made-up data. The web app is read-only.</p>
+</div>
+</div>
+</section>
+
+<section class="band" id="readonly">
+<div class="wrap">
+<div class="sc-eyebrow eyebrow">Read-only by design</div>
+<h2 class="sc-h2">It can look. It cannot touch.</h2>
+<p class="section-lede">Iru&rsquo;s MCP server lists every tool, including ones that can write, to every token. So the tool list can&rsquo;t prove a token is read-only. Stray Control relies on two independent controls.</p>
+<div class="grid grid-2">
+<div class="sc-card flat"><svg class="ico" width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><rect x="3" y="7" width="10" height="6.5"/><path d="M5 7V4.5C5 3.1 6.3 2 8 2S11 3.1 11 4.5V7"/></svg><h3 class="sc-h3">1. Token permissions</h3><p class="sc-muted" style="margin-top:var(--sc-space-2)">You grant the MCP token list and get permissions only, on the Iru side. Nothing in Stray Control can widen them.</p></div>
+<div class="sc-card flat"><svg class="ico" width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M3 8.5 6.5 12 13 4.5"/></svg><h3 class="sc-h3">2. A tool allowlist</h3><p class="sc-muted" style="margin-top:var(--sc-space-2)">The client calls only the tools in its map. A scan stops before the first call if a mapped tool is missing or isn&rsquo;t marked read-only. Anything else is refused.</p></div>
+</div>
+<ul class="check-list">
+<li><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M3 8.5 6.5 12 13 4.5"/></svg><span>The web app binds to loopback only and has no login to leak.</span></li>
+<li><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M3 8.5 6.5 12 13 4.5"/></svg><span>Secrets are references, never values: <code class="mono">env:</code>, <code class="mono">file:</code>, <code class="mono">prompt:</code> or a 1Password <code class="mono">op://</code> pointer.</span></li>
+<li><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M3 8.5 6.5 12 13 4.5"/></svg><span>Scan history stays in a local SQLite file you control. The UI works offline.</span></li>
+</ul>
+</div>
+</section>
+
+<section class="band" id="status">
+<div class="wrap">
+<div class="sc-eyebrow eyebrow">Where it is</div>
+<h2 class="sc-h2">Detection works. Remediation is next.</h2>
+<p class="section-lede">Stray Control is early and built in the open. You can use detection today.</p>
+<ul class="status-list" style="margin-top:var(--sc-space-6)">
+<li><span class="tag">Done</span><span><strong>Discovery.</strong> <span class="sc-muted">Lists your tenant&rsquo;s MCP tools and drafts a tool map, verified against a real tenant.</span></span></li>
+<li><span class="tag">Done</span><span><strong>Drift engine and CLI.</strong> <span class="sc-muted">Field-level comparison, finding statuses and exit codes for scripts.</span></span></li>
+<li><span class="tag">Done</span><span><strong>Scan history and web app.</strong> <span class="sc-muted">Dashboard, drift explorer and side-by-side diff. Read-only, with a demo mode.</span></span></li>
+<li><span class="tag">Next</span><span><strong>Remediation runner and pull-request mode.</strong> <span class="sc-muted">Targeted <code class="mono">iructl push</code> runs with a separate write token.</span></span></li>
+</ul>
+</div>
+</section>
+
+<section class="band cta-band">
+<div class="wrap">
+<div class="sc-eyebrow eyebrow">Open source</div>
+<h2 class="sc-h2">Free to use, change and share.</h2>
+<p class="section-lede">MIT licensed, including commercial use. Read the code, open an issue, or send a pull request.</p>
+<div class="cta">
+<a class="sc-btn sc-btn--primary sc-btn--lg" href="docs.html#demo">Try the demo<svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M2 8H13M9 4 13 8 9 12"/></svg></a>
+<a class="sc-btn sc-btn--secondary sc-btn--lg" href="https://github.com/dgkavanagh/stray-control"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M6 13.5V11.5C4 12 3.4 10.8 3 10M10 13.5V11.2C10 10.6 10.1 10.3 10.5 10 12.5 9.8 13.5 9 13.5 7 13.5 6.4 13.3 5.9 12.9 5.5 13.1 4.9 13.1 4.2 12.8 3.5 12.8 3.5 12.1 3.5 11 4.3 9.7 4 8.3 4 7 4.3 5.9 3.5 5.2 3.5 5.2 3.5 4.9 4.2 5.1 5 4.7 5.4 4.5 6 4.5 6.5 4.5 8.5 5.5 9.8 7.5 10 7.8 10.3 8 10.6 8 11.2V13.5"/></svg>View on GitHub</a>
+<a class="sc-btn sc-btn--ghost sc-btn--lg" href="https://github.com/dgkavanagh/stray-control/issues">Open an issue</a>
+</div>
+</div>
+</section>
+
+</main>
+<footer class="sc-footer">
+<div class="wrap">
+<div class="cols">
+<div>
+<a class="wordmark" href="index.html" aria-label="Stray Control home"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7" fill="#1B1F1A"/><path d="M9 7.5H20V18.5" fill="none" stroke="#ECEFE7" stroke-width="3" stroke-linecap="butt" stroke-linejoin="miter"/><circle cx="20" cy="22.3" r="3.8" fill="#BCD84C"/></svg><span>stray control</span></a>
+<p style="margin-top:var(--sc-space-3);color:var(--sc-text-muted);max-width:40ch">Drift detection for MDM tenants. Open source. Read-only. Calm, with evidence.</p>
+</div>
+<div>
+<h4>Product</h4>
+<ul>
+<li><a href="docs.html#start">Get started</a></li>
+<li><a href="docs.html#demo">Try the demo</a></li>
+<li><a href="docs.html#statuses">Finding statuses</a></li>
+<li><a href="docs.html#readonly">Read-only access</a></li>
+</ul>
+</div>
+<div>
+<h4>Project</h4>
+<ul>
+<li><a href="https://github.com/dgkavanagh/stray-control">GitHub</a></li>
+<li><a href="https://github.com/dgkavanagh/stray-control/issues">Issues</a></li>
+<li><a href="https://github.com/dgkavanagh/stray-control/blob/main/README.md">README</a></li>
+<li><a href="https://github.com/dgkavanagh/stray-control/blob/main/LICENSE">MIT licence</a></li>
+</ul>
+</div>
+</div>
+<p class="fine">Stray Control is an independent open-source project. It is not affiliated with, endorsed by, or sponsored by Iru, Inc. &ldquo;Iru&rdquo; and &ldquo;Kandji&rdquo; are trademarks of their respective owners and are used here only to describe compatibility.</p>
+</div>
+</footer>
+</body>
+</html>

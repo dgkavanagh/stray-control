@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs: Stray Control</title>
+<meta name="description" content="Set up Stray Control, try the demo, connect an Iru tenant, and read what each finding status means.">
+<meta property="og:title" content="Docs: Stray Control">
+<meta property="og:description" content="Set up Stray Control, try the demo, connect an Iru tenant, and read what each finding status means.">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="branding/tokens.css">
+<link rel="stylesheet" href="branding/components.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="sc" data-density="comfortable">
+<a class="skip" href="#main">Skip to content</a>
+<header class="sc-sitenav">
+<div class="wrap">
+<a class="wordmark" href="index.html" aria-label="Stray Control home"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7" fill="#1B1F1A"/><path d="M9 7.5H20V18.5" fill="none" stroke="#ECEFE7" stroke-width="3" stroke-linecap="butt" stroke-linejoin="miter"/><circle cx="20" cy="22.3" r="3.8" fill="#BCD84C"/></svg><span>stray control</span></a>
+<nav aria-label="Primary">
+<a href="index.html#how">How it works</a>
+<a href="docs.html" aria-current="page">Docs</a>
+<a href="https://github.com/dgkavanagh/stray-control">GitHub</a>
+</nav>
+<span class="grow"></span>
+<a class="sc-btn sc-btn--secondary hide-sm" href="https://github.com/dgkavanagh/stray-control"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M6 13.5V11.5C4 12 3.4 10.8 3 10M10 13.5V11.2C10 10.6 10.1 10.3 10.5 10 12.5 9.8 13.5 9 13.5 7 13.5 6.4 13.3 5.9 12.9 5.5 13.1 4.9 13.1 4.2 12.8 3.5 12.8 3.5 12.1 3.5 11 4.3 9.7 4 8.3 4 7 4.3 5.9 3.5 5.2 3.5 5.2 3.5 4.9 4.2 5.1 5 4.7 5.4 4.5 6 4.5 6.5 4.5 8.5 5.5 9.8 7.5 10 7.8 10.3 8 10.6 8 11.2V13.5"/></svg>Star on GitHub</a>
+</div>
+</header>
+<main id="main" class="wrap">
+<div class="docs">
+<nav class="toc" aria-label="On this page">
+<a href="#start">Get started</a>
+<a href="#demo">Try the demo</a>
+<a href="#connect">Connect your tenant</a>
+<a href="#scan">Scan from the CLI</a>
+<a href="#statuses">Finding statuses</a>
+<a href="#readonly">Read-only access</a>
+</nav>
+<article class="doc sc-prose">
+<div class="sc-eyebrow">Documentation</div>
+<h1 class="sc-h1">Get Stray Control running</h1>
+<p>Local mode runs on your own machine at <code class="mono">http://127.0.0.1:8765</code>, binds to loopback only and has no login. The full reference, including troubleshooting, is in the <a class="sc-link" href="https://github.com/dgkavanagh/stray-control/blob/main/README.md">README</a>.</p>
+
+<h2 id="start">Get started</h2>
+<p>You need <a class="sc-link" href="https://docs.astral.sh/uv/">uv</a>, Node.js 22 or newer, and git. For real scans you also need a local checkout of your iructl repo and an Iru read-only MCP token.</p>
+<div class="sc-code"><pre>git clone https://github.com/dgkavanagh/stray-control.git
+cd stray-control
+cd frontend &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..
+cd backend &amp;&amp; uv sync</pre></div>
+<p>The built UI is not stored in git, so a fresh clone needs the one build step above.</p>
+
+<h2 id="demo">Try the demo</h2>
+<p>Demo mode serves synthetic data: no tenant, no config, no network.</p>
+<div class="sc-code"><pre>cd backend
+uv run strayctl serve --demo</pre></div>
+<p>Open <code class="mono">http://127.0.0.1:8765</code>. You will see two made-up tenants with drift to explore. Stop with Ctrl-C.</p>
+
+<h2 id="connect">Connect your tenant</h2>
+<ol>
+<li><strong>Create a read-only MCP token in Iru.</strong> Go to Access, then API tokens, then Add Token. Turn on Enable MCP and grant GET permissions only. Record the MCP URL, the <code class="mono">X-MCP-Profile</code> ID and the <code class="mono">X-API-Key</code> value. They are shown once.</li>
+<li><strong>Write a config file outside the repo</strong>, such as <code class="mono">~/strayctl.yaml</code>. Start from <code class="mono">config/strayctl.dev-template.yaml</code>. Set <code class="mono">mcp.url</code>, <code class="mono">mcp.profile_id</code>, <code class="mono">repo.path</code>, and <code class="mono">mcp.api_key_ref: env:IRU_MCP_KEY</code>.</li>
+<li><strong>Put the key in your shell without writing it to history.</strong></li>
+</ol>
+<div class="sc-code"><pre>read -rs IRU_MCP_KEY &amp;&amp; export IRU_MCP_KEY</pre></div>
+<ol start="4"><li><strong>Start the server</strong>, open it, and choose Scan now.</li></ol>
+<div class="sc-code"><pre>cd backend
+uv run strayctl --config ~/strayctl.yaml serve</pre></div>
+<div class="sc-callout sc-callout--note" style="margin-top:var(--sc-space-4)"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"/><path d="M8 7.2V11M8 4.9V5.4"/></svg><div><b>Keep scan history private.</b> The database holds the changed lines of tenant content. <code class="mono">*.db</code> is git-ignored, but treat the file as sensitive.</div></div>
+
+<h2 id="scan">Scan from the CLI</h2>
+<div class="sc-code"><pre>STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev            # summary
+STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --diff     # changed lines
+STRAYCTL_CONFIG=../strayctl.yaml uv run strayctl scan dev --json     # full findings</pre></div>
+<p>Exit codes: <code class="mono">0</code> in sync, <code class="mono">1</code> drift found, <code class="mono">2</code> configuration error, <code class="mono">3</code> some data could not be read. <code class="mono">--diff</code> prints item content, so take care when sharing the output.</p>
+
+<h2 id="statuses">Finding statuses</h2>
+<div class="sc-card sc-card--flush"><div class="sc-tablewrap"><table class="sc-table">
+<thead><tr><th>Status</th><th>Meaning</th><th>Planned action</th></tr></thead>
+<tbody>
+<tr><td class="id">in_sync</td><td>The iructl <code class="mono">diff_hash</code> matches, or only formatting differs.</td><td>None</td></tr>
+<tr><td class="id">drifted</td><td>Live content or settings differ from the repo.</td><td class="id">push --id &lt;id&gt; --force</td></tr>
+<tr><td class="id">missing_live</td><td>In the repo, not in the tenant.</td><td class="id">push --path &lt;dir&gt;</td></tr>
+<tr><td class="id">unmanaged</td><td>In the tenant, not in the repo.</td><td>Import only</td></tr>
+<tr><td class="id">assignment_missing</td><td>An <code class="mono">ensure_blueprints</code> entry is not assigned.</td><td class="id">--preview push --id</td></tr>
+<tr><td class="id">assignment_extra</td><td>An assignment that isn&rsquo;t declared.</td><td>Flag only</td></tr>
+<tr><td class="id">error</td><td>Could not be evaluated, such as an unknown Blueprint name.</td><td>Fix the repo</td></tr>
+</tbody></table></div></div>
+<p>In the web app these appear as Changed, Removed, Added and Unknown, each with its own icon.</p>
+
+<h2 id="readonly">Read-only access</h2>
+<p>Two independent controls apply. The token is granted list and get permissions only. And the client calls only the tools in <code class="mono">mcp_tool_map.yaml</code>: a scan stops before any call if a mapped tool is missing or isn&rsquo;t marked read-only, and tools marked destructive are never called.</p>
+<p>The per-tenant setting <code class="mono">readonly_enforcement</code> is <code class="mono">mapped</code> by default. Use <code class="mono">all</code> to refuse any server that lists a write tool.</p>
+<div class="cta"><a class="sc-btn sc-btn--secondary" href="https://github.com/dgkavanagh/stray-control"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M6 13.5V11.5C4 12 3.4 10.8 3 10M10 13.5V11.2C10 10.6 10.1 10.3 10.5 10 12.5 9.8 13.5 9 13.5 7 13.5 6.4 13.3 5.9 12.9 5.5 13.1 4.9 13.1 4.2 12.8 3.5 12.8 3.5 12.1 3.5 11 4.3 9.7 4 8.3 4 7 4.3 5.9 3.5 5.2 3.5 5.2 3.5 4.9 4.2 5.1 5 4.7 5.4 4.5 6 4.5 6.5 4.5 8.5 5.5 9.8 7.5 10 7.8 10.3 8 10.6 8 11.2V13.5"/></svg>Read the source on GitHub</a><a class="sc-btn sc-btn--ghost" href="https://github.com/dgkavanagh/stray-control/issues">Report a problem</a></div>
+</article>
+</div>
+</main>
+<footer class="sc-footer">
+<div class="wrap">
+<div class="cols">
+<div>
+<a class="wordmark" href="index.html" aria-label="Stray Control home"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7" fill="#1B1F1A"/><path d="M9 7.5H20V18.5" fill="none" stroke="#ECEFE7" stroke-width="3" stroke-linecap="butt" stroke-linejoin="miter"/><circle cx="20" cy="22.3" r="3.8" fill="#BCD84C"/></svg><span>stray control</span></a>
+<p style="margin-top:var(--sc-space-3);color:var(--sc-text-muted);max-width:40ch">Drift detection for MDM tenants. Open source. Read-only. Calm, with evidence.</p>
+</div>
+<div>
+<h4>Product</h4>
+<ul>
+<li><a href="docs.html#start">Get started</a></li>
+<li><a href="docs.html#demo">Try the demo</a></li>
+<li><a href="docs.html#statuses">Finding statuses</a></li>
+<li><a href="docs.html#readonly">Read-only access</a></li>
+</ul>
+</div>
+<div>
+<h4>Project</h4>
+<ul>
+<li><a href="https://github.com/dgkavanagh/stray-control">GitHub</a></li>
+<li><a href="https://github.com/dgkavanagh/stray-control/issues">Issues</a></li>
+<li><a href="https://github.com/dgkavanagh/stray-control/blob/main/README.md">README</a></li>
+<li><a href="https://github.com/dgkavanagh/stray-control/blob/main/LICENSE">MIT licence</a></li>
+</ul>
+</div>
+</div>
+<p class="fine">Stray Control is an independent open-source project. It is not affiliated with, endorsed by, or sponsored by Iru, Inc. &ldquo;Iru&rdquo; and &ldquo;Kandji&rdquo; are trademarks of their respective owners and are used here only to describe compatibility.</p>
+</div>
+</footer>
+</body>
+</html>
