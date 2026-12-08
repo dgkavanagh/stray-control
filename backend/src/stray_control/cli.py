@@ -1,4 +1,4 @@
-"""Command line entry point: ``strayctl discover`` and ``strayctl scan``."""
+"""Command line entry point: ``strayctl discover``, ``scan`` and ``serve``."""
 
 from __future__ import annotations
 
@@ -77,6 +77,32 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     return 1 if any(f.status is not Status.IN_SYNC for f in result.findings) else 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .api.app import create_app
+    from .config import Mode
+
+    settings = load_settings(args.config)
+    host = args.host or settings.host
+    port = args.port or settings.port
+    if settings.mode is Mode.LOCAL and host not in {"127.0.0.1", "localhost", "::1"}:
+        print(
+            f"error: local mode has no login, so it only binds to loopback (got {host}). "
+            "Use mode: server (with OIDC) to serve other machines.",
+            file=sys.stderr,
+        )
+        return 2
+    if settings.mode is Mode.SERVER:
+        print("error: server mode (OIDC) is not implemented yet; use mode: local", file=sys.stderr)
+        return 2
+    if not settings.tenants:
+        print("warning: no tenants configured; the app will be empty", file=sys.stderr)
+    print(f"Stray-Control on http://{host}:{port}  (Ctrl-C to stop)")
+    uvicorn.run(create_app(settings), host=host, port=port, log_level="debug" if args.verbose else "warning")
+    return 0
+
+
 def _colour(line: str, enabled: bool) -> str:
     if not enabled:
         return line
@@ -111,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    sub = parser.add_subparsers(dest="command", metavar="{discover,scan}")
+    sub = parser.add_subparsers(dest="command", metavar="{discover,scan,serve}")
 
     d = sub.add_parser("discover", parents=[common], help="Phase 0: list MCP tools, check read-only, draft a tool map")
     d.add_argument("--tenant", help="Use the MCP settings of a configured tenant")
@@ -149,6 +175,11 @@ def main(argv: list[str] | None = None) -> int:
         "take care when sharing the output.",
     )
     s.set_defaults(func=_cmd_scan)
+
+    v = sub.add_parser("serve", parents=[common], help="Run the web app (API + UI) on this machine")
+    v.add_argument("--host", help="Bind address (default from config, 127.0.0.1)")
+    v.add_argument("--port", type=int, help="Port (default from config, 8765)")
+    v.set_defaults(func=_cmd_serve)
 
     args = parser.parse_args(argv)
     # Defaults filled in here, not via set_defaults: parents= shares the option objects with the

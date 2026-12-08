@@ -18,6 +18,9 @@ dependencies = [
     "uvicorn[standard]>=0.56.0",
 ]
 
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+
 [project.scripts]
 strayctl = "stray_control.cli:main"
 

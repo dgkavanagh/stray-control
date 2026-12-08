@@ -1,0 +1,163 @@
+"""FastAPI application: read-only view of drift over a scan history, plus 'start a scan'."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from ..config import Mode, Settings, TenantConfig
+from ..store.db import Store
+from ..store.models import ScanStatus
+from .scans import ScanFn, ScanManager, ScanRefused, default_scan
+from .schemas import FindingDetail, FindingSummary, Health, Page, ScanSummary, TenantSummary
+
+log = logging.getLogger(__name__)
+
+LOCAL_HOSTS = ["127.0.0.1", "localhost", "[::1]", "testserver"]
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+CSRF_HEADER = "x-strayctl"
+
+
+def _version() -> str:
+    try:
+        return version("stray-control")
+    except PackageNotFoundError:
+        return "dev"
+
+
+def create_app(settings: Settings, *, store: Store | None = None, scan_fn: ScanFn = default_scan) -> FastAPI:
+    store = store or Store(settings.database_url)
+    manager = ScanManager(settings, store, scan_fn)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if n := store.fail_interrupted():
+            log.warning("marked %d interrupted scan(s) as failed", n)
+        yield
+        await manager.shutdown()
+
+    app = FastAPI(title="Stray-Control", version=_version(), lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
+                  openapi_url="/api/openapi.json")  # fmt: skip
+
+    if settings.mode is Mode.LOCAL:
+        # No login in local mode, so refuse requests that did not address the loopback interface
+        # (DNS-rebinding defence) and state-changing requests that a foreign web page could forge.
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
+
+    @app.middleware("http")
+    async def require_csrf_header(request: Request, call_next):  # type: ignore[no-untyped-def]
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and CSRF_HEADER not in request.headers:
+            return JSONResponse({"detail": f"Missing {CSRF_HEADER} header"}, status_code=403)
+        return await call_next(request)
+
+    def tenant_or_404(name: str) -> TenantConfig:
+        for tenant in settings.tenants:
+            if tenant.name == name:
+                return tenant
+        raise HTTPException(404, f"Unknown tenant '{name}'")
+
+    def summary_of(tenant: TenantConfig) -> TenantSummary:
+        latest = store.latest_scan(tenant.name)
+        done = (
+            latest
+            if latest and latest.status == ScanStatus.COMPLETED
+            else store.latest_scan(tenant.name, completed_only=True)
+        )
+        return TenantSummary(
+            name=tenant.name, environment=tenant.environment, approval=tenant.approval,
+            resources=tenant.resources, assignments_enabled=tenant.preview,
+            scanning=manager.is_scanning(tenant.name),
+            latest_scan=ScanSummary.of(latest) if latest else None,
+            latest_completed_scan=ScanSummary.of(done) if done else None,
+        )  # fmt: skip
+
+    api = APIRouter(prefix="/api")
+    Limit = Annotated[int, Query(ge=1, le=500)]
+    Offset = Annotated[int, Query(ge=0)]
+
+    @api.get("/health")
+    def health() -> Health:
+        return Health(status="ok", version=_version(), mode=settings.mode.value)
+
+    @api.get("/tenants")
+    def list_tenants() -> list[TenantSummary]:
+        return [summary_of(t) for t in settings.tenants]
+
+    @api.get("/tenants/{tenant}")
+    def get_tenant(tenant: str) -> TenantSummary:
+        return summary_of(tenant_or_404(tenant))
+
+    @api.post("/tenants/{tenant}/scans", status_code=202)
+    async def trigger_scan(tenant: str) -> ScanSummary:
+        # async on purpose: the scan task must be created on the server's event loop, not a worker thread.
+        try:
+            return ScanSummary.of(manager.start(tenant_or_404(tenant)))
+        except ScanRefused as refused:
+            raise HTTPException(409 if refused.conflict else 422, str(refused)) from refused
+
+    @api.get("/tenants/{tenant}/scans")
+    def scan_history(tenant: str, limit: Limit = 50, offset: Offset = 0) -> Page[ScanSummary]:
+        tenant_or_404(tenant)
+        rows, total = store.list_scans(tenant, limit=limit, offset=offset)
+        return Page(items=[ScanSummary.of(r) for r in rows], total=total)
+
+    @api.get("/scans/{scan_id}")
+    def get_scan(scan_id: int) -> ScanSummary:
+        record = store.get_scan(scan_id)
+        if record is None:
+            raise HTTPException(404, "No such scan")
+        return ScanSummary.of(record)
+
+    @api.get("/scans/{scan_id}/findings")
+    def scan_findings(
+        scan_id: int,
+        status: Annotated[list[str] | None, Query()] = None,
+        resource_type: Annotated[list[str] | None, Query()] = None,
+        q: str | None = None,
+        drift_only: bool = False,
+        limit: Limit = 200,
+        offset: Offset = 0,
+    ) -> Page[FindingSummary]:
+        if store.get_scan(scan_id) is None:
+            raise HTTPException(404, "No such scan")
+        rows, total = store.list_findings(
+            scan_id, statuses=status, resource_types=resource_type, query=q, drift_only=drift_only,
+            limit=limit, offset=offset,
+        )  # fmt: skip
+        return Page(items=[FindingSummary.of(r) for r in rows], total=total)
+
+    @api.get("/findings/{finding_id}")
+    def get_finding(finding_id: int) -> FindingDetail:
+        record = store.get_finding(finding_id)
+        scan = store.get_scan(record.scan_id) if record else None
+        if record is None or scan is None:
+            raise HTTPException(404, "No such finding")
+        return FindingDetail.build(record, scan.tenant)
+
+    @api.get("/{rest:path}", include_in_schema=False)
+    def api_not_found(rest: str) -> None:
+        raise HTTPException(404, "Not found")
+
+    app.include_router(api)
+
+    if WEB_DIR.joinpath("index.html").exists():
+        app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def spa(path: str) -> FileResponse:
+            # Client-side routes fall back to index.html; real files (favicon etc.) are served as is.
+            candidate = (WEB_DIR / path).resolve()
+            if path and candidate.is_file() and WEB_DIR.resolve() in candidate.parents:
+                return FileResponse(candidate)
+            return FileResponse(WEB_DIR / "index.html")
+
+    return app

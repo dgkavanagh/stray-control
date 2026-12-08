@@ -1,0 +1,149 @@
+"""API + store: scans run against the fake Iru MCP server and are persisted, queried and diffed."""
+
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+import pytest
+
+from stray_control.api.app import create_app
+from stray_control.cli import main
+from stray_control.scan import scan_tenant
+from stray_control.store.db import Store
+from stray_control.store.models import ScanStatus
+
+from .conftest import BP_MAC, SCRIPT_ID, WIFI_ID, fake_iru_mcp, mobileconfig, write_repo
+
+H = {"X-Strayctl": "1"}
+
+
+@pytest.fixture
+def drifted(tmp_path, live, make_settings):
+    repo = write_repo(tmp_path / "repo", live, ensure={WIFI_ID: ["Mac Standard"], SCRIPT_ID: [BP_MAC]})
+    settings, tenant = make_settings(repo)
+    live["profiles"][0]["profile"] = mobileconfig("Guest", WIFI_ID)
+    live["scripts"][0]["script"] += "echo tampered\n"
+    return settings, tenant, live
+
+
+def make_client(settings, live, *, scan_fn=None, store=None):
+    async def fake_scan(s, t):
+        return await scan_tenant(s, t, server=fake_iru_mcp(live))
+
+    app = create_app(settings, store=store or Store("sqlite://"), scan_fn=scan_fn or fake_scan)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765")
+
+
+async def wait_done(client: httpx.AsyncClient, scan_id: int) -> dict:
+    for _ in range(200):
+        scan = (await client.get(f"/api/scans/{scan_id}")).json()
+        if scan["status"] != ScanStatus.RUNNING:
+            return scan
+        await asyncio.sleep(0.02)
+    raise AssertionError("scan did not finish")
+
+
+async def test_scan_is_persisted_and_queryable(drifted):
+    settings, _, live = drifted
+    async with make_client(settings, live) as c:
+        tenants = (await c.get("/api/tenants")).json()
+        assert tenants[0]["name"] == "test" and tenants[0]["latest_scan"] is None
+        assert "mcp" not in tenants[0] and "url" not in str(tenants[0])  # no endpoints or secret refs exposed
+
+        started = await c.post("/api/tenants/test/scans", headers=H)
+        assert started.status_code == 202 and started.json()["status"] == "running"
+        scan = await wait_done(c, started.json()["id"])
+        assert scan["status"] == "completed" and scan["errors"] == []
+        assert scan["counts"]["drifted"] == 2 and scan["finished_at"].endswith("Z")
+
+        tenant = (await c.get("/api/tenants/test")).json()
+        assert tenant["latest_completed_scan"]["id"] == scan["id"] and not tenant["scanning"]
+        assert (await c.get("/api/tenants/test/scans")).json()["total"] == 1
+
+        page = (await c.get(f"/api/scans/{scan['id']}/findings")).json()
+        assert page["total"] == sum(scan["counts"].values())
+        drift = (await c.get(f"/api/scans/{scan['id']}/findings", params={"drift_only": True})).json()
+        assert {f["status"] for f in drift["items"]} == {"drifted"} and drift["total"] == 2
+        scripts = (await c.get(f"/api/scans/{scan['id']}/findings", params={"resource_type": "script"})).json()
+        assert {f["resource_type"] for f in scripts["items"]} == {"script"}
+        search = (await c.get(f"/api/scans/{scan['id']}/findings", params={"q": "WI-FI"})).json()
+        assert [f["name"] for f in search["items"]] == ["Corp Wi-Fi"]
+
+        script = next(f for f in drift["items"] if f["resource_type"] == "script")
+        detail = (await c.get(f"/api/findings/{script['id']}")).json()
+        assert detail["tenant"] == "test" and detail["action"] == "push"
+        diff = detail["diffs"][0]
+        assert diff["kind"] == "content" and "+echo tampered" in diff["text_diff"]
+
+
+async def test_second_scan_while_running_is_refused(drifted):
+    settings, _, live = drifted
+    gate = asyncio.Event()
+
+    async def slow(s, t):
+        await gate.wait()
+        return await scan_tenant(s, t, server=fake_iru_mcp(live))
+
+    async with make_client(settings, live, scan_fn=slow) as c:
+        first = await c.post("/api/tenants/test/scans", headers=H)
+        assert (await c.get("/api/tenants/test")).json()["scanning"] is True
+        assert (await c.post("/api/tenants/test/scans", headers=H)).status_code == 409
+        gate.set()
+        await wait_done(c, first.json()["id"])
+        assert (await c.post("/api/tenants/test/scans", headers=H)).status_code == 202
+
+
+async def test_failed_scan_is_recorded(drifted):
+    settings, _, live = drifted
+
+    async def boom(s, t):
+        raise RuntimeError("repo unreachable")
+
+    async with make_client(settings, live, scan_fn=boom) as c:
+        started = await c.post("/api/tenants/test/scans", headers=H)
+        scan = await wait_done(c, started.json()["id"])
+        assert scan["status"] == "failed" and scan["errors"] == ["repo unreachable"]
+        assert (await c.get(f"/api/scans/{scan['id']}/findings")).json()["total"] == 0
+
+
+async def test_guards(drifted):
+    settings, tenant, live = drifted
+    async with make_client(settings, live) as c:
+        assert (await c.post("/api/tenants/test/scans")).status_code == 403  # no CSRF header
+        assert (await c.post("/api/tenants/nope/scans", headers=H)).status_code == 404
+        assert (await c.get("/api/scans/999")).status_code == 404
+        assert (await c.get("/api/findings/999")).status_code == 404
+        assert (await c.get("/api/nothing-here")).status_code == 404
+        assert (await c.get("/api/health")).json()["mode"] == "local"
+        rebinding = await c.get("/api/health", headers={"Host": "evil.example:8765"})
+        assert rebinding.status_code == 400
+
+    tenant.mcp.api_key_ref = "prompt:Key"
+    async with make_client(settings, live) as c:
+        refused = await c.post("/api/tenants/test/scans", headers=H)
+        assert refused.status_code == 422 and "terminal" in refused.json()["detail"]
+
+
+async def test_history_survives_restart_and_interrupted_scans_fail(tmp_path, drifted):
+    settings, tenant, live = drifted
+    url = f"sqlite:///{tmp_path / 'scans.db'}"
+    store = Store(url)
+    done = store.start_scan("test")
+    store.complete_scan(done.id, await scan_tenant(settings, tenant, server=fake_iru_mcp(live)))
+    stuck = store.start_scan("test")
+
+    reopened = Store(url)
+    assert reopened.fail_interrupted() == 1
+    assert reopened.get_scan(stuck.id).status == ScanStatus.FAILED
+    scans, total = reopened.list_scans("test")
+    assert total == 2 and scans[0].id == stuck.id
+    findings, count = reopened.list_findings(done.id, drift_only=True)
+    assert count == 2 and findings[0].diffs
+
+
+def test_serve_refuses_non_loopback_in_local_mode(tmp_path, capsys):
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("mode: local\n")
+    assert main(["--config", str(cfg), "serve", "--host", "0.0.0.0"]) == 2
+    assert "loopback" in capsys.readouterr().err
