@@ -122,7 +122,8 @@ class RemediationResult(BaseModel):
     ok: bool
     exit_code: int | None
     output: str
-    rescan_id: int | None  # the scan started afterwards to check the result
+    ran: bool  # false: iructl was never started, so the tenant is unchanged
+    rescan_id: int | None  # the scan started afterwards to check the result (none when nothing was run)
 
 
 class RemediationRow(BaseModel):

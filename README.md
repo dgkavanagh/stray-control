@@ -147,6 +147,7 @@ Notes:
 | Browser shows a blank page or `{"detail":"Not Found"}` | The UI was not built. Run `npm ci && npm run build` in `frontend/`, then restart the server. |
 | Errors after updating the code | Stop the server (Ctrl-C) and start it again; a running server keeps the old code. |
 | "Config file not found" | Pass `--config <path>` or set `STRAYCTL_CONFIG`. |
+| Server will not start: "Extra inputs are not permitted" | A key in the config is misspelt or in the wrong section; the message names it. A dotted key such as `iructl.enabled: true` must be written as an `iructl:` section with `enabled: true` indented beneath it. |
 | Scan fails: "needs an interactive terminal" / "prompt:" | Change `api_key_ref` to `env:NAME` or `file:/path` (see step 4). |
 | Scan fails: "Environment variable ... is not set" | Export the key in the same terminal that runs the server. |
 | Scan fails with HTTP 401 | You used the API token; the MCP **X-API-Key** (`sk_live:...`) is a different value. |
@@ -216,8 +217,19 @@ Stray Control uses two different Iru credentials. Grant each only what is listed
 
 ## Fix drift from the web app (direct mode)
 
-Remediation is **off** for every tenant. To allow it for one tenant, set `enabled: true` under that tenant's `iructl:`
+Remediation is **off** for every tenant. To allow it for one tenant, set `enabled: true` inside that tenant's `iructl:`
 section (and `approval: direct`, the default). `tenant_url` must be an Iru host. Use a dev tenant first.
+
+```yaml
+    iructl:
+      tenant_url: https://<tenant>.api.iru.com
+      token_ref: env:IRU_DEV_IRUCTL_TOKEN   # env:, file:, keyring: or op://. Not prompt: (the web app cannot ask)
+      enabled: true
+```
+
+Write it nested, as above. A line such as `iructl.enabled: true` is one key with a dot in YAML, and the config is
+checked strictly: unknown or misplaced keys stop the server from starting, with a message naming the key. Restart
+`serve` after editing the config; it is read once at startup.
 
 How a push goes:
 

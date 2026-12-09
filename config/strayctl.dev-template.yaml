@@ -20,7 +20,7 @@ tenants:
 
     iructl:                        # write token; not used by scan
       tenant_url: https://<tenant>.api.eu.iru.com
-      token_ref: "prompt:iructl API token"
+      token_ref: "env:IRU_DEV_IRUCTL_TOKEN"    # not prompt: the web app cannot ask for it
       # token_ref: "op://Engineering/Iru dev iructl/credential"
       enabled: false               # remediation never runs unless this is true
 

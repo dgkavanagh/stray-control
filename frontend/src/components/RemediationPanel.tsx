@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, post } from "../api";
-import { canConfirm, shortHash } from "../remediation";
+import { canConfirm, panelView, resultSummary, shortHash } from "../remediation";
 import type { FindingDetail, RemediationResult } from "../types";
 import { Callout, Field } from "./bits";
 import { Icon } from "./Icon";
@@ -19,7 +19,8 @@ export default function RemediationPanel({ f, onChanged }: { f: FindingDetail; o
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RemediationResult | null>(null);
 
-  if (!plan.eligible) {
+  const view = panelView(plan, result);
+  if (view === "blocked") {
     return <Callout kind="warn" title="Cannot be pushed from here.">{plan.reason}</Callout>;
   }
 
@@ -43,15 +44,12 @@ export default function RemediationPanel({ f, onChanged }: { f: FindingDetail; o
     }
   }
 
-  if (result) {
+  if (view === "result" && result) {
+    const summary = resultSummary(result);
     return (
       <section>
         <h2 className="sc-h3">Push result</h2>
-        <Callout kind={result.ok ? "ok" : "error"} title={result.ok ? "iructl finished." : `iructl failed (exit ${result.exit_code ?? "none"}).`}>
-          {result.ok
-            ? "A new scan is checking whether the item now matches the repo."
-            : "The tenant may be partly changed. Scan again before trying anything else."}
-        </Callout>
+        <Callout kind={summary.kind} title={summary.title}>{summary.text}</Callout>
         {result.output && <pre className="sc-card mono small remediation-output">{result.output}</pre>}
         <p>
           <Link to={`/tenants/${encodeURIComponent(f.tenant)}`} className="sc-link">Back to {f.tenant}</Link>

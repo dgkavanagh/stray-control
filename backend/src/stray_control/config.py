@@ -25,7 +25,16 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, Field, PrivateAttr, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +158,14 @@ def check_mcp_destination(config: McpConfig) -> None:
         )
 
 
-class McpConfig(BaseModel):
+class _Strict(BaseModel):
+    """Config sections reject keys they do not know. Without this a misplaced or misspelt setting (for example
+    ``iructl.enabled: true``, which YAML reads as one key with a dot) is silently ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class McpConfig(_Strict):
     """Read-only live-state access through the Iru MCP server."""
 
     url: str = Field(description="https://<tenant>.connect.iru.com/mcp-server/connector/kandji/tools")
@@ -178,7 +194,7 @@ class McpConfig(BaseModel):
         return v
 
 
-class IructlConfig(BaseModel):
+class IructlConfig(_Strict):
     """Write access used only by the remediator."""
 
     tenant_url: str = Field(description="https://<tenant>.api.iru.com")
@@ -200,7 +216,7 @@ _GIT_URL = re.compile(
 _GIT_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 
 
-class RepoConfig(BaseModel):
+class RepoConfig(_Strict):
     """Where the config-as-code repository lives."""
 
     path: Path | None = Field(default=None, description="Local checkout of the iructl repo")
@@ -238,7 +254,7 @@ class RepoConfig(BaseModel):
         return self
 
 
-class GithubConfig(BaseModel):
+class GithubConfig(_Strict):
     """PR-mode integration."""
 
     repository: str = Field(description="owner/name")
@@ -247,7 +263,7 @@ class GithubConfig(BaseModel):
     base_branch: str = "main"
 
 
-class TenantConfig(BaseModel):
+class TenantConfig(_Strict):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     environment: str = "dev"
     mcp: McpConfig
@@ -263,12 +279,14 @@ class TenantConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def warn_unimplemented(cls, data: object) -> object:
-        if isinstance(data, dict) and data.get("scan_interval_minutes"):
-            log.warning(
-                "tenant %s: scan_interval_minutes has no effect (scheduled scans are not implemented); "
-                "scans only run on demand",
-                data.get("name", "?"),
-            )
+        if isinstance(data, dict) and "scan_interval_minutes" in data:
+            if data["scan_interval_minutes"]:
+                log.warning(
+                    "tenant %s: scan_interval_minutes has no effect (scheduled scans are not implemented); "
+                    "scans only run on demand",
+                    data.get("name", "?"),
+                )
+            data = {k: v for k, v in data.items() if k != "scan_interval_minutes"}
         return data
 
     @model_validator(mode="after")
@@ -278,7 +296,7 @@ class TenantConfig(BaseModel):
         return self
 
 
-class OidcConfig(BaseModel):
+class OidcConfig(_Strict):
     issuer: str
     client_id: str
     client_secret_ref: str
@@ -286,7 +304,7 @@ class OidcConfig(BaseModel):
     role_map: dict[str, Literal["viewer", "operator", "admin"]] = Field(default_factory=dict)
 
 
-class Settings(BaseModel):
+class Settings(_Strict):
     mode: Mode = Mode.LOCAL
     host: str = "127.0.0.1"
     port: int = 8765
@@ -324,6 +342,26 @@ def _default_tool_map() -> Path:
 _ENV_OVERRIDES = {"mode", "host", "port", "database_url", "data_dir", "tool_map"}
 
 
+def describe_errors(error: ValidationError) -> str:
+    """One line per problem: where it is and what is wrong. Values are left out on purpose, because a secret
+    pasted under the wrong key would otherwise be printed to the terminal."""
+    lines: list[str] = []
+    for item in error.errors(include_url=False, include_input=False):
+        where = ".".join(str(part) for part in item["loc"]) or "(top level)"
+        line = f"  {where}: {item['msg']}"
+        key = str(item["loc"][-1]) if item["loc"] else ""
+        if item["type"] == "extra_forbidden" and "." in key:
+            parent, _, child = key.partition(".")
+            line += (
+                f". '{key}' is one key containing a dot; YAML nests with indentation: a '{parent}:' line, then "
+                f"'{child}:' indented beneath it"
+            )
+        elif item["type"] == "extra_forbidden":
+            line += ". Check the spelling and the indentation (is it under the right section?)"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def load_settings(path: Path | None = None) -> Settings:
     """Load settings from YAML, then apply STRAYCTL_* environment overrides."""
     explicit = path is not None or "STRAYCTL_CONFIG" in os.environ
@@ -346,7 +384,7 @@ def load_settings(path: Path | None = None) -> Settings:
     try:
         settings = Settings.model_validate(data)
     except ValidationError as error:
-        raise ConfigError(f"{path} has invalid settings:\n{error}") from error
+        raise ConfigError(f"{path} has invalid settings:\n{describe_errors(error)}") from error
     settings._source = path.resolve() if path.exists() else None
     if from_cwd and settings._source is not None:
         # A config decides where secrets are read from and sent, so make an implicit pick-up visible.

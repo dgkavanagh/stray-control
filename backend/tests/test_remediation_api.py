@@ -64,7 +64,7 @@ async def test_a_drifted_finding_is_offered_a_push_and_a_confirmed_push_runs(sce
 
         assert done.status_code == 200, done.text
         result = done.json()
-        assert result["ok"] and result["exit_code"] == 0 and "pushed" in result["output"]
+        assert result["ok"] and result["exit_code"] == 0 and "pushed" in result["output"] and result["ran"]
         assert result["rescan_id"] is not None
         assert scenario.called()["argv"][-1] == f"--id={WIFI_ID}"
         (row,) = scenario.audit()
@@ -195,7 +195,30 @@ async def test_a_failed_push_is_reported_with_its_output(scenario):  # noqa: F81
         done = await c.post(f"/api/findings/{detail['id']}/remediate", json=body(detail), headers=H)
         assert done.status_code == 200
         assert not done.json()["ok"] and done.json()["exit_code"] == 3 and "boom" in done.json()["output"]
+        assert done.json()["ran"] and done.json()["rescan_id"] is not None  # the tenant may have changed: check it
         assert scenario.audit()[0].status == "failed"
+
+
+async def test_an_unreadable_write_token_is_reported_plainly_and_starts_no_scan(scenario, monkeypatch):  # noqa: F811
+    async with client_for(scenario) as c:
+        _, detail = await scanned(c)
+        monkeypatch.delenv("STRAYCTL_TEST_WRITE_TOKEN")
+        done = await c.post(f"/api/findings/{detail['id']}/remediate", json=body(detail), headers=H)
+
+        result = done.json()
+        assert done.status_code == 200 and not result["ok"] and not result["ran"]
+        assert "nothing was sent" in result["output"] and "STRAYCTL_TEST_WRITE_TOKEN" in result["output"]
+        assert result["rescan_id"] is None and (await c.get("/api/tenants/test/scans")).json()["total"] == 1
+        assert scenario.called() is None and scenario.audit()[0].status == "failed"
+
+
+async def test_a_prompt_write_token_is_refused_with_the_reason_shown(scenario):  # noqa: F811
+    scenario.tenant.iructl.token_ref = "prompt:iructl API token"
+    async with client_for(scenario) as c:
+        _, detail = await scanned(c)
+        assert "prompt:" in detail["remediation"]["reason"] and not detail["remediation"]["eligible"]
+        done = await c.post(f"/api/findings/{detail['id']}/remediate", json=body(detail), headers=H)
+        assert done.status_code == 409 and scenario.called() is None and scenario.audit() == []
 
 
 async def test_unknown_finding_and_history_of_unknown_tenant_are_404(scenario):  # noqa: F811

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..config import ApprovalMode, TenantConfig
 from ..drift.models import Action
-from ..remediation.runner import ALLOWED_ACTIONS
+from ..remediation.runner import ALLOWED_ACTIONS, PROMPT_TOKEN_MESSAGE, token_needs_terminal
 from ..remediation.validate import InvalidRemediationInput, canonical_item_id
 from ..store.models import FindingRecord, ScanRecord, ScanStatus
 from .auth import Principal
@@ -43,6 +43,8 @@ def refusal_reason(
         return "Remediation is not enabled for this tenant (iructl.enabled in the config)."
     if tenant.approval is not ApprovalMode.DIRECT:
         return "This tenant uses pull-request approval; direct changes are off."
+    if token_needs_terminal(tenant):
+        return PROMPT_TOKEN_MESSAGE
     if scan.status != ScanStatus.COMPLETED or latest_completed is None or latest_completed.id != scan.id:
         return "This is not the tenant's latest completed scan. Open the latest scan, or scan again."
     if scan.repo_dirty:
