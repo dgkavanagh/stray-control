@@ -28,7 +28,9 @@ def _cmd_discover(args: argparse.Namespace) -> int:
         if not (args.url and args.profile_id):
             print("discover needs --tenant, or --url and --profile-id", file=sys.stderr)
             return 2
-        mcp = McpConfig(url=args.url, profile_id=args.profile_id, api_key_ref=args.key_ref)
+        mcp = McpConfig(
+            url=args.url, profile_id=args.profile_id, api_key_ref=args.key_ref, allow_custom_host=args.allow_custom_host
+        )
 
     sample = "raw" if args.sample_raw else "shape" if args.sample else "none"
     summary = asyncio.run(discover(lambda tm: LiveClient(tm, config=mcp), Path(args.out), sample=sample))
@@ -172,6 +174,11 @@ def main(argv: list[str] | None = None) -> int:
         default="prompt:Iru MCP key (X-API-Key from the MCP configuration, sk_live:... - not the API token)",
         help="Where to read the MCP key: prompt:<label> (default, hidden input), env:NAME, file:/path, "
         "keyring:service/user. Never pass the key itself on the command line.",
+    )
+    d.add_argument(
+        "--allow-custom-host",
+        action="store_true",
+        help="Send the key to a --url that is not an Iru host (*.iru.com, *.kandji.io): only for a proxy you control",
     )
     d.add_argument("--out", default="discovery", help="Output directory (default: ./discovery)")
     d.add_argument(

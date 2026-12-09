@@ -31,6 +31,7 @@ tenants:
       # 1Password alternative (field holds the full sk_live:... value):
       # api_key_ref: "op://Engineering/Iru dev MCP/credential"
       readonly_enforcement: mapped  # Iru lists all tools; only read-only mapped tools are called
+      # allow_custom_host: false    # the key is only sent to *.iru.com / *.kandji.io unless you set this
     iructl:                    # WRITE token, used only by remediation
       tenant_url: https://dev-tenant.api.iru.com
       token_ref: env:IRU_DEV_IRUCTL_TOKEN
