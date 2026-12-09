@@ -225,3 +225,21 @@ async def test_unknown_finding_and_history_of_unknown_tenant_are_404(scenario): 
     async with client_for(scenario) as c:
         assert (await c.post("/api/findings/9999/remediate", json={}, headers=H)).status_code == 404
         assert (await c.get("/api/tenants/nope/remediations")).status_code == 404
+
+
+async def test_after_a_push_the_rescan_sees_a_clean_repo_at_the_new_commit(scenario):  # noqa: F811
+    import subprocess
+
+    scenario.mode("stamp")
+    async with client_for(scenario) as c:
+        _, detail = await scanned(c)
+        done = await c.post(f"/api/findings/{detail['id']}/remediate", json=body(detail), headers=H)
+        result = done.json()
+        assert result["ok"] and "recorded iructl's sync" in result["output"]
+
+        rescan = await wait_done(c, result["rescan_id"])
+        head = subprocess.run(
+            ["git", "-C", str(scenario.repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        assert rescan["status"] == "completed" and rescan["repo_dirty"] is False
+        assert rescan["repo_commit"] == head and rescan["repo_commit"] != detail["repo_commit"]

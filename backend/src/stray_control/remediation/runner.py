@@ -31,6 +31,7 @@ from ..scan import repo_root, tool_map_for
 from ..store.db import Store
 from ..store.models import RemediationRecord
 from ..textsafe import sanitize
+from .record import changed_paths, describe_paths, record_sync
 from .validate import InvalidRemediationInput, canonical_item_id, member_directory
 
 log = logging.getLogger(__name__)
@@ -206,9 +207,16 @@ class Remediator:
                     code, output = None, f"{type(error).__name__}: {error}"
             output = clean_output(output, token)
             ok = code == 0
-            # iructl was told not to touch git, but say so if the repo changed anyway.
-            if ok and await asyncio.to_thread(self._repo_changed, root, request.repo_commit):
-                output += "\n[note: the repository changed during the push; check git status]"
+            if ran:  # iructl rewrites the item's files after a push; keep the tree clean for the next one
+                if ok:
+                    note = await asyncio.to_thread(record_sync, root, folder, request.resource_type.value, item_id)
+                else:
+                    paths = await asyncio.to_thread(changed_paths, root)
+                    note = (
+                        f"[repository: changed files were left uncommitted: {describe_paths(paths)}]" if paths else ""
+                    )
+                if note:
+                    output = f"{output}\n{note}" if output else note
             await asyncio.to_thread(self.store.finish_remediation, record.id, ok=ok, exit_code=code, output=output)
             return RemediationOutcome(record.id, ok, code, output, ran)
         finally:
@@ -270,10 +278,3 @@ class Remediator:
             await proc.wait()
             return None, f"iructl did not finish within {TIMEOUT_SECONDS} s and was stopped; the tenant may be changed"
         return proc.returncode, out.decode("utf-8", errors="replace")
-
-    @staticmethod
-    def _repo_changed(root: Path, commit: str | None) -> bool:
-        from ..repo.reader import git_state
-
-        now, dirty = git_state(root)
-        return dirty or now != commit
