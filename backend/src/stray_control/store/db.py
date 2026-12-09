@@ -7,7 +7,7 @@ import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import func
+from sqlalchemy import delete, func
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, col, create_engine, select
@@ -45,7 +45,8 @@ def make_engine(database_url: str) -> Engine:
 
 
 class Store:
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, *, retain_scans: int = 200) -> None:
+        self.retain_scans = retain_scans  # newest scans kept per tenant; 0 keeps everything
         self.engine = make_engine(database_url)
         SQLModel.metadata.create_all(self.engine)
 
@@ -74,7 +75,7 @@ class Store:
             record.assignments_checked = result.assignments_checked
             record.mcp_calls = result.mcp_calls
             record.counts = result.counts()
-            record.errors = list(result.errors)
+            record.errors = [e[:1000] for e in result.errors[:50]]
             s.add(record)
             s.add_all(
                 FindingRecord(
@@ -85,7 +86,27 @@ class Store:
                 for f in result.findings
             )
             s.commit()
-            return record
+            tenant = record.tenant
+        self.prune(tenant)
+        return record
+
+    def prune(self, tenant: str) -> int:
+        """Delete a tenant's scans (and their findings) beyond the newest ``retain_scans``. Returns how many."""
+        if self.retain_scans <= 0:
+            return 0
+        with self.session() as s:
+            old = s.exec(
+                select(ScanRecord.id)
+                .where(ScanRecord.tenant == tenant, ScanRecord.status != ScanStatus.RUNNING)
+                .order_by(col(ScanRecord.id).desc())
+                .offset(self.retain_scans)
+            ).all()
+            for start in range(0, len(old), 500):
+                chunk = list(old[start : start + 500])
+                s.exec(delete(FindingRecord).where(col(FindingRecord.scan_id).in_(chunk)))
+                s.exec(delete(ScanRecord).where(col(ScanRecord.id).in_(chunk)))
+            s.commit()
+            return len(old)
 
     def fail_scan(self, scan_id: int, message: str) -> None:
         with self.session() as s:

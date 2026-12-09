@@ -614,3 +614,158 @@ def test_every_directly_imported_package_is_declared():
                 if not dists & declared:
                     missing.add(f"{top} (used in {file.name})")
     assert not missing, f"imported but not declared in pyproject dependencies: {sorted(missing)}"
+
+
+# --- git hardening, config validation (F-08, F-15, F-21) ----------------------------------------------------
+
+
+def test_repo_config_rejects_option_like_and_exotic_git_values():
+    from pydantic import ValidationError
+
+    from stray_control.config import RepoConfig
+
+    for url in ("https://github.com/o/r.git", "ssh://git@host/o/r.git", "git@github.com:o/r.git"):
+        assert RepoConfig(git_url=url).git_url == url
+    for bad in ("--upload-pack=touch x", "-c core.x=y", "ext::sh -c id", "file:///etc", "/tmp/repo", "ftp://h/r",
+                "https://h/r --x", "git@host:-x", "https://h/\nx"):  # fmt: skip
+        with pytest.raises(ValidationError):
+            RepoConfig(git_url=bad)
+    for branch in ("-x", "--upload-pack=x", "a..b", "a/", "x.lock", "a b", ""):
+        with pytest.raises(ValidationError):
+            RepoConfig(path=".", branch=branch)
+    assert RepoConfig(path=".", branch="release/2026.12-a").branch == "release/2026.12-a"
+    for sub in ("../x", "/abs", "a/../../x"):
+        with pytest.raises(ValidationError):
+            RepoConfig(path=".", subdir=sub)
+    assert RepoConfig(path=".", subdir="iru/config").subdir == "iru/config"
+
+
+def test_clone_separates_the_url_from_options_and_uses_the_safe_env(tmp_path, monkeypatch):
+    import subprocess
+
+    from stray_control import scan as scan_module
+    from stray_control.config import RepoConfig, Settings
+
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(scan_module.subprocess, "run", fake_run)
+    tenant = type("T", (), {"name": "t", "repo": RepoConfig(git_url="https://example.invalid/o/r.git")})()
+    scan_module.repo_root(Settings(data_dir=tmp_path / "data"), tenant)
+    cmd, kw = calls[0]
+    assert cmd[cmd.index("--single-branch") + 1] == "--" and cmd[-2] == "https://example.invalid/o/r.git"
+    assert kw["env"]["GIT_ALLOW_PROTOCOL"] == "https:ssh" and kw["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_git_status_ignores_commands_named_in_the_repo_config(tmp_path):
+    import subprocess
+
+    from stray_control.repo.reader import git_state
+
+    repo = write_repo(tmp_path / "repo", baseline_live())
+    marker = tmp_path / "RAN"
+    hook = tmp_path / "fsmonitor.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    hook.chmod(0o755)
+    subprocess.run(["git", "-C", str(repo), "config", "core.fsmonitor", str(hook)], check=True)
+    commit, _dirty = git_state(repo)
+    assert commit and not marker.exists()
+
+
+def test_scan_interval_setting_warns_that_it_does_nothing(caplog):
+    from stray_control.config import Settings
+
+    tenant = {
+        "name": "t", "mcp": {"url": "https://t.connect.iru.com/m", "profile_id": "p", "api_key_ref": "env:X"},
+        "iructl": {"tenant_url": "https://t.api.iru.com", "token_ref": "env:X"}, "repo": {"path": "."},
+    }  # fmt: skip
+    with caplog.at_level("WARNING"):
+        Settings(tenants=[{**tenant, "scan_interval_minutes": 60}])
+    assert "scan_interval_minutes has no effect" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        Settings(tenants=[tenant])
+    assert caplog.text == ""
+
+
+# --- key redaction, size and retention limits (F-19, F-14) ---------------------------------------------------
+
+
+async def test_key_is_redacted_even_when_the_server_echoes_it_without_the_prefix(monkeypatch):
+    client = LiveClient(ToolMap(operations={}), server=object())
+    client._secret = "sk_live:AbCdEf1234567890"
+    request = httpx.Request("GET", "https://x.invalid/mcp")
+    for echoed in (
+        "key sk_live:AbCdEf1234567890 bad",
+        "key AbCdEf1234567890 bad",
+        "a AbCdEf1234567890 sk_live:AbCdEf1234567890",
+    ):
+        client.http_failures.clear()
+        await client._record_http_failure(httpx.Response(401, text=echoed, request=request))
+        assert "AbCdEf1234567890" not in client.http_failures[0].body
+
+
+def test_oversized_tool_results_are_refused(monkeypatch):
+    from mcp.types import CallToolResult, TextContent
+
+    from stray_control.live import mcp_client
+
+    monkeypatch.setattr(mcp_client, "MAX_RESULT_CHARS", 100)
+    big = CallToolResult(content=[TextContent(type="text", text="[" + "1," * 100 + "1]")])
+    with pytest.raises(McpToolError, match="limit"):
+        mcp_client.parse_tool_result(big, "get-x")
+    ok = CallToolResult(content=[TextContent(type="text", text="[1,2]")])
+    assert mcp_client.parse_tool_result(ok, "get-x") == [1, 2]
+
+
+async def test_a_scan_stops_when_the_server_sends_too_much(tmp_path, live, make_settings, monkeypatch):
+    from stray_control.live import mcp_client
+    from stray_control.scan import scan_tenant
+
+    settings, tenant = make_settings(write_repo(tmp_path / "repo", live))
+    monkeypatch.setattr(mcp_client, "MAX_SCAN_CHARS", 500)
+    result = await scan_tenant(settings, tenant, server=fake_iru_mcp(live))
+    assert any("more than" in e and "one scan" in e for e in result.errors)
+
+
+def test_huge_diffs_are_truncated_with_a_notice():
+    from stray_control.drift.normalize import MAX_DIFF_CHARS, unified
+
+    text = unified("a\n" * 10, "".join(f"line {i} of a very large change\n" for i in range(40_000)), "script")
+    assert len(text) < MAX_DIFF_CHARS + 200 and text.rstrip().splitlines()[-1].startswith("\\ diff truncated")
+    assert unified("a\n", "b\n", "script").count("truncated") == 0
+
+
+def test_old_scans_are_pruned_per_tenant():
+    from datetime import UTC, datetime
+
+    from sqlmodel import select
+
+    from stray_control.demo import demo_result
+    from stray_control.store.db import Store
+    from stray_control.store.models import FindingRecord, ScanStatus
+
+    store = Store("sqlite://", retain_scans=3)
+    for tenant in ("a", "b"):
+        for _ in range(5):
+            record = store.start_scan(tenant)
+            store.complete_scan(record.id, demo_result(tenant, drifted=True, started=datetime.now(UTC)))
+    running = store.start_scan("a")  # an unfinished scan is never pruned
+    store.prune("a")
+    scans_a, total_a = store.list_scans("a", limit=50)
+    scans_b, total_b = store.list_scans("b", limit=50)
+    assert total_a == 4 and total_b == 3  # a: newest 3 finished + the running one; b: newest 3
+    assert any(s.id == running.id and s.status == ScanStatus.RUNNING for s in scans_a)
+    assert [s.id for s in scans_b] == [10, 9, 8]  # the newest ones survive
+    with store.session() as session:
+        owners = {f.scan_id for f in session.exec(select(FindingRecord)).all()}
+    assert owners <= {s.id for s in scans_a + scans_b}  # no orphaned findings
+
+    keep_all = Store("sqlite://", retain_scans=0)
+    for _ in range(4):
+        record = keep_all.start_scan("a")
+        keep_all.complete_scan(record.id, demo_result("a", drifted=False, started=datetime.now(UTC)))
+    assert keep_all.list_scans("a")[1] == 4

@@ -152,8 +152,15 @@ def shared_limiter(url: str, per_hour: int) -> RateLimiter:
     return limiter
 
 
+MAX_RESULT_CHARS = 25_000_000  # one tool result; Iru's largest realistic page is a small fraction of this
+MAX_SCAN_CHARS = 150_000_000  # everything one client reads in one scan
+
+
 def parse_tool_result(result: CallToolResult, tool: str) -> Any:
     """Extract JSON from a tool result: structured content first, else JSON in text blocks."""
+    size = sum(len(b.text) for b in result.content if isinstance(b, TextContent))
+    if size > MAX_RESULT_CHARS:
+        raise McpToolError(f"MCP tool '{tool}' returned {size:,} characters (limit {MAX_RESULT_CHARS:,}); refusing it")
     text = "\n".join(block.text for block in result.content if isinstance(block, TextContent))
     if result.is_error:
         raise McpToolError(f"MCP tool '{tool}' failed: {sanitize(text[:500])}")
@@ -199,6 +206,7 @@ class LiveClient:
         self._server = server
         # Real connections share one budget per endpoint; in-process test servers get their own.
         self.limiter = shared_limiter(config.url, rate_per_hour) if config is not None else RateLimiter(rate_per_hour)
+        self.received = 0  # characters of tool results read so far by this client
         self.calls = 0  # this client's own count (the shared limiter's count spans scans)
         self._stack: AsyncExitStack | None = None
         self._client: Client | None = None
@@ -209,6 +217,13 @@ class LiveClient:
         self._http_transport = http_transport  # tests only
         self._secret: str | None = None
 
+    def _secret_forms(self) -> list[str]:
+        """The key as given and without its 'sk_live:' prefix (servers may echo either), longest first."""
+        if not self._secret:
+            return []
+        forms = {self._secret, self._secret.partition(":")[2]}
+        return sorted((f for f in forms if len(f) >= 8), key=len, reverse=True)
+
     async def _record_http_failure(self, response: Any) -> None:
         if response.status_code < 400:
             return
@@ -217,8 +232,8 @@ class LiveClient:
             body = sanitize(response.text.strip().replace("\n", " ")[:300])
         except Exception:  # body is diagnostic only
             body = ""
-        if self._secret:
-            body = body.replace(self._secret, "<redacted>")
+        for secret in self._secret_forms():
+            body = body.replace(secret, "<redacted>")
         self.http_failures.append(
             HttpFailure(response.status_code, response.request.method, response.request.url.path, body)
         )
@@ -330,6 +345,9 @@ class LiveClient:
             self.calls += 1
             result = await self._client.call_tool(tool, arguments or {})
             raw = parse_tool_result(result, tool)
+            self.received += sum(len(b.text) for b in result.content if isinstance(b, TextContent))
+            if self.received > MAX_SCAN_CHARS:
+                raise McpToolError(f"MCP server sent more than {MAX_SCAN_CHARS:,} characters in one scan; stopping")
             try:
                 return unwrap(raw, self.tool_map.envelope, tool)
             except RetryLater as wait:
