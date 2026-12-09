@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,12 +15,25 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from ..config import Mode, Settings, TenantConfig
+from ..config import ApprovalMode, Mode, ResourceType, Settings, TenantConfig
+from ..drift.models import Action
+from ..remediation.runner import RemediationRefused, RemediationRequest, Remediator
 from ..store.db import Store
 from ..store.models import ScanStatus
-from .auth import AuthProvider, SessionTokenAuth, make_require_auth
+from .auth import AuthProvider, Principal, SessionTokenAuth, make_require_auth
+from .remediation import needs_typed_name, plan_for, refusal_reason
 from .scans import ScanFn, ScanManager, ScanRefused, default_scan
-from .schemas import FindingDetail, FindingSummary, Health, Page, ScanSummary, TenantSummary
+from .schemas import (
+    FindingDetail,
+    FindingSummary,
+    Health,
+    Page,
+    RemediationBody,
+    RemediationResult,
+    RemediationRow,
+    ScanSummary,
+    TenantSummary,
+)
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +70,7 @@ def create_app(
     store: Store | None = None,
     scan_fn: ScanFn = default_scan,
     auth: AuthProvider | None = None,
+    remediator: Remediator | None = None,
 ) -> FastAPI:
     if auth is None:
         if settings.mode is Mode.SERVER:
@@ -63,11 +78,14 @@ def create_app(
         auth = SessionTokenAuth()
     store = store or Store(settings.database_url, retain_scans=settings.scan_retention)
     manager = ScanManager(settings, store, scan_fn)
+    remediator = remediator or Remediator(settings, store)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         if n := store.fail_interrupted():
             log.warning("marked %d interrupted scan(s) as failed", n)
+        if n := store.fail_interrupted_remediations():
+            log.warning("marked %d interrupted remediation(s) as failed; their outcome is unknown", n)
         yield
         await manager.shutdown()
 
@@ -82,6 +100,12 @@ def create_app(
 
     @app.middleware("http")
     async def require_csrf_header(request: Request, call_next):  # type: ignore[no-untyped-def]
+        # Browsers say where a request came from; our own UI is same-origin. Refuse anything else outright.
+        if request.url.path.startswith("/api/") and request.headers.get("sec-fetch-site", "same-origin") not in {
+            "same-origin",
+            "none",
+        }:
+            return JSONResponse({"detail": "Cross-site requests are refused"}, status_code=403)
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and CSRF_HEADER not in request.headers:
             return JSONResponse({"detail": f"Missing {CSRF_HEADER} header"}, status_code=403)
         return await call_next(request)
@@ -111,6 +135,7 @@ def create_app(
         return TenantSummary(
             name=tenant.name, environment=tenant.environment, approval=tenant.approval,
             resources=tenant.resources, assignments_enabled=tenant.preview,
+            remediation_enabled=tenant.iructl.enabled and tenant.approval is ApprovalMode.DIRECT,
             scanning=manager.is_scanning(tenant.name),
             latest_scan=ScanSummary.of(latest) if latest else None,
             latest_completed_scan=ScanSummary.of(done) if done else None,
@@ -135,6 +160,8 @@ def create_app(
     @api.post("/tenants/{tenant}/scans", status_code=202)
     async def trigger_scan(tenant: str) -> ScanSummary:
         # async on purpose: the scan task must be created on the server's event loop, not a worker thread.
+        if remediator.is_running(tenant):
+            raise HTTPException(409, f"A change to '{tenant}' is being made; scan when it has finished")
         try:
             return ScanSummary.of(manager.start(tenant_or_404(tenant)))
         except ScanRefused as refused:
@@ -172,12 +199,65 @@ def create_app(
         return Page(items=[FindingSummary.of(r) for r in rows], total=total)
 
     @api.get("/findings/{finding_id}")
-    def get_finding(finding_id: int) -> FindingDetail:
+    def get_finding(finding_id: int, request: Request) -> FindingDetail:
         record = store.get_finding(finding_id)
         scan = store.get_scan(record.scan_id) if record else None
         if record is None or scan is None:
             raise HTTPException(404, "No such finding")
-        return FindingDetail.build(record, scan.tenant)
+        tenant = tenant_or_404(scan.tenant)
+        principal: Principal = request.state.principal
+        plan = plan_for(
+            tenant, record, scan, store.latest_scan(scan.tenant, completed_only=True), principal,
+            busy=busy_reason(tenant.name),
+        )  # fmt: skip
+        return FindingDetail.build(record, scan.tenant, plan, scan.repo_commit)
+
+    def busy_reason(tenant_name: str) -> str | None:
+        if manager.is_scanning(tenant_name):
+            return "A scan is running; wait for it to finish."
+        if remediator.is_running(tenant_name):
+            return "Another change to this tenant is running."
+        return None
+
+    @api.post("/findings/{finding_id}/remediate")
+    async def remediate(finding_id: int, body: RemediationBody, request: Request) -> RemediationResult:
+        record = store.get_finding(finding_id)
+        scan = store.get_scan(record.scan_id) if record else None
+        if record is None or scan is None:
+            raise HTTPException(404, "No such finding")
+        tenant = tenant_or_404(scan.tenant)
+        principal: Principal = request.state.principal
+        reason = refusal_reason(
+            tenant, record, scan, store.latest_scan(scan.tenant, completed_only=True), principal,
+            busy=busy_reason(tenant.name),
+        )  # fmt: skip
+        if reason:
+            raise HTTPException(409, reason)
+        if needs_typed_name(tenant) and body.confirm_tenant != tenant.name:
+            raise HTTPException(422, f"Type the tenant name '{tenant.name}' to confirm")
+        try:
+            outcome = await remediator.remediate(
+                tenant,
+                RemediationRequest(
+                    resource_type=ResourceType(record.resource_type), action=Action(record.action),
+                    item_id=record.item_id, repo_hash=body.repo_hash, live_hash=body.live_hash,
+                    repo_commit=scan.repo_commit, principal=principal.name,
+                ),
+            )  # fmt: skip
+        except RemediationRefused as refused:
+            raise HTTPException(409 if refused.conflict else 422, str(refused)) from refused
+        rescan_id: int | None = None
+        with contextlib.suppress(ScanRefused):  # a fresh scan shows whether the item is now in sync
+            rescan_id = manager.start(tenant).id
+        return RemediationResult(
+            id=outcome.record_id, ok=outcome.ok, exit_code=outcome.exit_code, output=outcome.output,
+            rescan_id=rescan_id,
+        )  # fmt: skip
+
+    @api.get("/tenants/{tenant}/remediations")
+    def remediation_history(tenant: str) -> list[RemediationRow]:
+        tenant_or_404(tenant)
+        return [RemediationRow.of(r) for r in store.list_remediations(tenant)]
 
     @api.get("/{rest:path}", include_in_schema=False)
     def api_not_found(rest: str) -> None:

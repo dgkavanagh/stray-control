@@ -22,7 +22,11 @@ export default function App() {
           <Wordmark />
         </Link>
         <span className="spacer" />
-        <span className="sc-ro"><Icon name="lock" size={12} />Read-only</span>
+        {tenants.data?.some((t) => t.remediation_enabled) ? (
+          <span className="sc-ro" title="At least one tenant allows pushing from the repo"><Icon name="warn" size={12} />Writes enabled</span>
+        ) : (
+          <span className="sc-ro"><Icon name="lock" size={12} />Read-only</span>
+        )}
       </header>
       <div className="shell">
         <nav className="sc-sidenav" aria-label="Primary">

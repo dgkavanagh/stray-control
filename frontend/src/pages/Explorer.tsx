@@ -11,6 +11,7 @@ import {
   TYPE_LABEL,
   type FindingSummary,
   type Page,
+  type RemediationRow,
   type ResourceType,
   type ScanSummary,
   type Status,
@@ -31,6 +32,7 @@ export default function Explorer() {
 
   const history = useApi<Page<ScanSummary>>(`/api/tenants/${encodeURIComponent(tenant)}/scans?limit=50`);
   const scans = history.data?.items ?? [];
+  const changes = useApi<RemediationRow[]>(`/api/tenants/${encodeURIComponent(tenant)}/remediations`);
   const completed = scans.filter((s) => s.status === "completed");
   const scan = completed.find((s) => String(s.id) === scanParam) ?? completed[0];
 
@@ -206,6 +208,7 @@ export default function Explorer() {
               </div>
             </div>
           )}
+          {changes.data && <ChangeLog rows={changes.data} />}
           {total > PAGE && (
             <div className="pager">
               <button type="button" className="sc-btn sc-btn--secondary sc-btn--sm" disabled={offset === 0} onClick={() => setParams(withOffset(params, Math.max(0, offset - PAGE)), { replace: true })}>Previous</button>
@@ -216,6 +219,33 @@ export default function Explorer() {
         </>
       )}
     </>
+  );
+}
+
+function ChangeLog({ rows }: { rows: RemediationRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <section>
+      <h2 className="sc-h3">Changes made from here</h2>
+      <div className="sc-card sc-card--flush">
+        <div className="sc-tablewrap">
+          <table className="sc-table">
+            <thead><tr><th>When</th><th>Who</th><th>Item</th><th>Action</th><th>Result</th></tr></thead>
+            <tbody>
+              {rows.slice(0, 10).map((r) => (
+                <tr key={r.id}>
+                  <td><When iso={r.started_at} /></td>
+                  <td>{r.principal}</td>
+                  <td className="id">{TYPE_LABEL[r.resource_type]} {r.item_id}</td>
+                  <td>{r.action}</td>
+                  <td>{r.status}{r.exit_code !== null && r.exit_code !== 0 ? ` (exit ${r.exit_code})` : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   );
 }
 

@@ -14,11 +14,15 @@ config-as-code repository. It reads the live state through the **Iru MCP server*
 shows what has drifted. The goal is zero drift.
 
 **What works today:** drift detection for custom profiles, scripts and apps (and Blueprint assignments), from the
-`strayctl scan` command or a local, read-only web app with scan history and a side-by-side diff. Tool discovery is
+`strayctl scan` command or a local web app with scan history and a side-by-side diff. Tool discovery is
 verified against a real tenant. The code has been through a security review (see [Security model](#security-model)).
 
-**Not built yet:** remediation (fixing drift with targeted `iructl push` runs and a separate write token), pull-request
-mode, scheduled scans, and a multi-user server mode with OIDC sign-in. Nothing in this tool writes to a tenant today.
+**Direct-mode remediation (new, off by default):** from the web app you can push one drifted item from the repo to
+the tenant with a confirmed, audited `iructl push`. It stays off until you opt a tenant in. See
+[Fix drift from the web app](#fix-drift-from-the-web-app-direct-mode). It has not yet been run against a real tenant.
+
+**Not built yet:** pull-request mode, scheduled scans, and a multi-user server mode with OIDC sign-in. Scans never
+write to a tenant.
 
 ## Layout
 ```
@@ -46,7 +50,7 @@ site/                  static product site (run `sh site/build.sh`, then open si
 ## Set up the web app (local mode)
 
 The web app shows each tenant's drift, lets you start a scan, and shows repo vs live side by side. It is
-**read-only** (no remediation yet). Local mode runs on your own machine at `http://127.0.0.1:8765`, binds to
+**read-only unless you opt a tenant in to remediation** (see below). Local mode runs on your own machine at `http://127.0.0.1:8765`, binds to
 loopback only, and has no login. Each run prints a one-time URL with a random session token (`#t=...`); the API rejects requests without it. The app makes no third-party requests: everything is served from the same origin under a strict Content-Security-Policy, and there are no hosted API docs.
 
 ### 1. Prerequisites
@@ -205,10 +209,33 @@ Stray Control uses two different Iru credentials. Grant each only what is listed
 - **MCP key:** create it under **Access > API tokens** with **Enable MCP** on. It needs read permissions only
   (`List` and `Get`). A scan never writes.
 - **iructl API token:** a normal Iru API token, set as `token_ref` under `iructl:` in the config. Scans do not use
-  it. It is for the remediation runner, which is not built yet, so you can leave it unset today. The list above
+  it. Only the remediation runner reads it, and only after you confirm a push. Leave it unset if you never push. The list above
   follows [iructl's token permissions](https://github.com/kandji-inc/iructl/wiki/Token-Permissions) and leaves out
   the Delete permissions it also offers.
 - The two values are not interchangeable. Using the API token as the MCP key gives HTTP 401.
+
+## Fix drift from the web app (direct mode)
+
+Remediation is **off** for every tenant. To allow it for one tenant, set `enabled: true` under that tenant's `iructl:`
+section (and `approval: direct`, the default). `tenant_url` must be an Iru host. Use a dev tenant first.
+
+How a push goes:
+
+1. Open a finding that is **Changed** (push the repo version) or **Removed** (create the item from the repo), and
+   choose **Review push**. The panel shows the exact command, the repo commit and both versions' short hashes. Outside
+   a `dev` environment you must also type the tenant name.
+2. The server re-reads the repo and the tenant just before writing. It refuses if the repo has uncommitted changes,
+   if the commit moved since the scan, or if either version differs from what you saw. Nothing is pushed in that case.
+3. It writes an audit row (who, what, which commit, both hashes), then runs `iructl <type> push` with the write token
+   passed in the environment, never on the command line. The row is completed with the exit code and the redacted output.
+4. It starts a new scan so you can see whether the item is now in sync. The tenant page lists recent changes.
+
+What it will not do: push anything that is not a repo item with a valid UUID, run `--all`, delete anything,
+assign Blueprints, import, or push while a scan or another push is running for that tenant. Only the latest
+completed scan's findings can be pushed, and only by the `admin` role (the only role in local mode).
+
+Before the first real push, try the dry run by hand from a clean checkout:
+`IRUCTL_TOKEN=... iructl --repo <repo> --no-git profile push --dry-run --id <uuid> --tenant-url https://<tenant>.api.iru.com`.
 
 ## How read-only access is enforced
 Iru's MCP server lists all 134 tools (59 of which can write) to every token, so the tool list can't
@@ -256,18 +283,24 @@ Exit codes: `0` = in sync, `1` = drift found, `2` = configuration error, `3` = s
 
 ## Security model
 Stray Control is built for one person on their own machine today. In short:
-- **Read-only.** Scans call only the tools in the tool map, with a read-only token (see above). No write token is read.
+- **Read-only scans.** Scans call only the tools in the tool map, with a read-only token (see above). The write token
+  is read in one place, the remediation runner, and only after the gates and hash checks pass and the audit row exists.
 - **Local API.** It binds to loopback, checks the `Host` header, requires a per-run session token and a custom header
   on writes, and sends no CORS headers, so other web pages and other local users can't use it.
 - **Secrets** are references only (`env:`, `file:`, `keyring:`, `prompt:`, `op://`); they never appear in the config,
   logs, errors, the database or process arguments, and the MCP key is only sent to Iru hosts.
+- **Remediation** is opt-in per tenant, needs the `admin` role, and is limited to `push` and `create` of one item
+  by UUID. The server refuses cross-site browser requests (`Sec-Fetch-Site`). iructl runs with a minimal environment
+  and an empty home folder, with the tenant URL and settings pinned so a repo's own `.iructl` file cannot redirect
+  the token. Every attempt is recorded in a never-pruned audit table.
 - **Untrusted data** (tenant content, repo files, server responses) is rendered as text in the UI, shown with control
   characters escaped in the terminal, size-limited, and read only from inside the repo (outside symlinks are refused).
 - **Supply chain.** Dependencies are locked and bounded, CI audits them, GitHub Actions are pinned to commits, and
   Dependabot and branch protection are on.
 
-Not covered: another process running as you can read the session token from your terminal. The planned remediation
-runner, PR mode and server mode will each need their own review before release.
+Not covered: another process running as you can read the session token from your terminal, and with it use remediation
+for any tenant you enabled. A hostile or compromised Iru endpoint is not defended against beyond the checks above.
+PR mode and server mode will each need their own review before release.
 
 ## License
 [MIT](LICENSE). Free to use, modify and redistribute, including commercially. Keep the copyright

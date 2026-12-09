@@ -30,6 +30,7 @@ export interface TenantSummary {
   approval: "direct" | "pull_request";
   resources: ResourceType[];
   assignments_enabled: boolean;
+  remediation_enabled: boolean;
   scanning: boolean;
   latest_scan: ScanSummary | null;
   latest_completed_scan: ScanSummary | null;
@@ -59,8 +60,41 @@ export interface FieldDiff {
   text_diff: string | null;
 }
 
+export interface RemediationPlan {
+  offered: boolean;
+  eligible: boolean;
+  reason: string | null;
+  command: string | null;
+  environment: string | null;
+  confirm_tenant: boolean;
+}
+
+export interface RemediationResult {
+  id: number;
+  ok: boolean;
+  exit_code: number | null;
+  output: string;
+  rescan_id: number | null;
+}
+
+export interface RemediationRow {
+  id: number;
+  tenant: string;
+  principal: string;
+  started_at: string;
+  finished_at: string | null;
+  status: "started" | "succeeded" | "failed";
+  resource_type: ResourceType;
+  item_id: string;
+  action: string;
+  exit_code: number | null;
+  output: string | null;
+}
+
 export interface FindingDetail extends FindingSummary {
   tenant: string;
+  repo_commit: string | null;
+  remediation: RemediationPlan;
   repo_hash: string | null;
   live_hash: string | null;
   diffs: FieldDiff[];
