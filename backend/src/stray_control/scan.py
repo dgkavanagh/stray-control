@@ -13,7 +13,7 @@ from .drift.models import ScanResult
 from .live.mcp_client import LiveClient
 from .live.reader import LiveReader
 from .live.tool_map import ToolMap
-from .repo.reader import RepoError, RepoReader
+from .repo.reader import RepoError, RepoReader, git_env
 
 
 def repo_root(settings: Settings, tenant: TenantConfig, *, refresh: bool = True) -> Path:
@@ -26,7 +26,7 @@ def repo_root(settings: Settings, tenant: TenantConfig, *, refresh: bool = True)
     if not (checkout / ".git").exists():
         settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         checkout.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _run_git(["clone", "--branch", cfg.branch, "--single-branch", cfg.git_url or "", str(checkout)])
+        _run_git(["clone", "--branch", cfg.branch, "--single-branch", "--", cfg.git_url or "", str(checkout)])
     elif refresh:
         _run_git(["-C", str(checkout), "fetch", "origin", cfg.branch])
         # Managed checkout: only ever fast-forward; never discard someone's local work silently.
@@ -36,7 +36,7 @@ def repo_root(settings: Settings, tenant: TenantConfig, *, refresh: bool = True)
 
 
 def _run_git(args: list[str]) -> None:
-    result = subprocess.run(["git", *args], capture_output=True, text=True, timeout=300)
+    result = subprocess.run(["git", *args], capture_output=True, text=True, timeout=300, env=git_env())
     if result.returncode != 0:
         raise RepoError(f"git {' '.join(args[:3])} failed: {result.stderr.strip()[:500]}")
 

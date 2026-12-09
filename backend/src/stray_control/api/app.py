@@ -61,7 +61,7 @@ def create_app(
         if settings.mode is Mode.SERVER:
             raise RuntimeError("server mode needs an auth provider (OIDC is not implemented yet)")
         auth = SessionTokenAuth()
-    store = store or Store(settings.database_url)
+    store = store or Store(settings.database_url, retain_scans=settings.scan_retention)
     manager = ScanManager(settings, store, scan_fn)
 
     @asynccontextmanager

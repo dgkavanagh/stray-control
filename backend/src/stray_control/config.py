@@ -185,6 +185,12 @@ class IructlConfig(BaseModel):
     token_ref: str = Field(description="Secret ref for the iructl API token")
 
 
+_GIT_URL = re.compile(
+    r"(?:https://|ssh://)[A-Za-z0-9][^\s\x00-\x1f]*|[\w.-]+@[A-Za-z0-9][\w.-]*:[^\s\x00-\x1f-][^\s\x00-\x1f]*"
+)
+_GIT_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+
+
 class RepoConfig(BaseModel):
     """Where the config-as-code repository lives."""
 
@@ -192,6 +198,29 @@ class RepoConfig(BaseModel):
     git_url: str | None = Field(default=None, description="Clone URL (server mode)")
     branch: str = "main"
     subdir: str = Field(default="", description="iructl repo root inside the git repo, if not the top level")
+
+    @field_validator("git_url")
+    @classmethod
+    def safe_git_url(cls, v: str | None) -> str | None:
+        # Only plain https/ssh remotes: no option-like values, no remote helpers ("ext::cmd"), no local transports.
+        if v is not None and not _GIT_URL.fullmatch(v):
+            raise ValueError("git_url must be an https:// or ssh:// URL, or user@host:path")
+        return v
+
+    @field_validator("branch")
+    @classmethod
+    def safe_branch(cls, v: str) -> str:
+        if not _GIT_REF.fullmatch(v) or ".." in v or v.endswith((".lock", "/", ".")):
+            raise ValueError("branch must be a plain branch name (letters, digits, . _ - /; not starting with '-')")
+        return v
+
+    @field_validator("subdir")
+    @classmethod
+    def subdir_stays_inside(cls, v: str) -> str:
+        parts = Path(v).parts
+        if Path(v).is_absolute() or ".." in parts:
+            raise ValueError("subdir must be a relative path inside the repository (no '..')")
+        return v
 
     @model_validator(mode="after")
     def one_source(self) -> RepoConfig:
@@ -219,9 +248,19 @@ class TenantConfig(BaseModel):
     github: GithubConfig | None = None
     preview: bool = Field(default=False, description="Enable iructl preview features (Blueprint assignment)")
     resources: list[ResourceType] = Field(default_factory=lambda: list(ResourceType))
-    scan_interval_minutes: int = Field(default=60, ge=0, description="0 disables scheduled scans")
     rate_budget_per_hour: int = Field(default=1000, ge=10, le=10_000)
     tool_map: Path | None = Field(default=None, description="Override the default MCP tool map file")
+
+    @model_validator(mode="before")
+    @classmethod
+    def warn_unimplemented(cls, data: object) -> object:
+        if isinstance(data, dict) and data.get("scan_interval_minutes"):
+            log.warning(
+                "tenant %s: scan_interval_minutes has no effect (scheduled scans are not implemented); "
+                "scans only run on demand",
+                data.get("name", "?"),
+            )
+        return data
 
     @model_validator(mode="after")
     def pr_mode_needs_github(self) -> TenantConfig:
@@ -244,6 +283,7 @@ class Settings(BaseModel):
     port: int = 8765
     database_url: str = "sqlite:///./stray-control.db"
     data_dir: Path = Path("./.stray-control")
+    scan_retention: int = Field(default=200, ge=0, description="Scans kept per tenant (oldest pruned); 0 keeps all")
     tool_map: Path = Field(default_factory=lambda: _default_tool_map())
     oidc: OidcConfig | None = None
     tenants: list[TenantConfig] = Field(default_factory=list)

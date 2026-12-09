@@ -36,9 +36,22 @@ class RepoSnapshot:
     errors: list[str] = field(default_factory=list)
 
 
+def git_env() -> dict[str, str]:
+    """Environment for every git call: never prompt, never take optional locks, only https/ssh transports."""
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_ALLOW_PROTOCOL": "https:ssh"}
+
+
+# A repo's own .git/config can name commands that git runs for read-only commands (core.fsmonitor); a checkout we
+# did not create must not be able to do that.
+_SAFE_GIT = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat"]
+
+
 def _git(root: Path, *args: str) -> str | None:
     try:
-        out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=30, check=True)
+        out = subprocess.run(
+            ["git", *_SAFE_GIT, "-C", str(root), *args],
+            capture_output=True, text=True, timeout=30, check=True, env=git_env(),
+        )  # fmt: skip
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return None
     return out.stdout.strip()

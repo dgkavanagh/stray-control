@@ -112,6 +112,14 @@ Notes:
   folder you start from.
 - **Symlinks in the repo.** A symlink that points outside the iructl repo (or a non-regular file) makes the scan
   refuse that resource type with an error, so repo content can't pull other files on your machine into results.
+- **History size.** Each tenant keeps its newest 200 scans; older ones are deleted when a scan finishes. Change it
+  with `scan_retention:` at the top level of the config (`0` keeps everything). Stored diffs are cut at 200,000
+  characters per field, and a single MCP response over 25 million characters (or 150 million in one scan) is refused.
+- **Git settings.** `repo.git_url` must be `https://`, `ssh://` or `user@host:path`; `branch` must be a plain branch
+  name and `subdir` a relative path without `..`. Git runs with prompts off and only https/ssh transports, and
+  ignores commands named in a repo's own `.git/config` (such as `core.fsmonitor`).
+- **Scheduled scans are not implemented.** Scans run on demand only; `scan_interval_minutes` was removed and
+  produces a warning if a config still sets it.
 - **Repo state.** The scan reads the repo's checked-out files. Run `git pull` (and `iructl pull` if you want
   console changes captured) first, and keep the working tree clean: the scan shows "uncommitted changes" if
   it is not.

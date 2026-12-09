@@ -28,6 +28,9 @@ def _info_value(member: MemberBase, key: str) -> Any:
     return member.info._hash_value(key)  # noqa: SLF001 - intentional reuse of iructl hashing semantics
 
 
+MAX_DIFF_CHARS = 200_000  # stored and shown per content field; the rest is replaced by a one-line notice
+
+
 def unified(repo_text: str, live_text: str, name: str) -> str:
     lines = difflib.unified_diff(
         repo_text.splitlines(keepends=True),
@@ -35,7 +38,13 @@ def unified(repo_text: str, live_text: str, name: str) -> str:
         fromfile=f"repo/{name}",
         tofile=f"live/{name}",
     )
-    return "".join(lines)
+    text = "".join(lines)
+    if len(text) > MAX_DIFF_CHARS:
+        # A line starting with a backslash is ignored by diff parsers (like "\\ No newline at end of file").
+        text = (
+            text[:MAX_DIFF_CHARS] + f"\n\\ diff truncated: {len(text) - MAX_DIFF_CHARS:,} more characters not shown\n"
+        )
+    return text
 
 
 def _parse_plist(text: str) -> dict[str, Any] | None:
