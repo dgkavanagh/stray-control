@@ -53,6 +53,15 @@ STUB = textwrap.dedent(
         time.sleep(30)
     elif mode == "dirty":
         Path(os.getcwd(), "stray.txt").write_text("x")
+    elif mode in ("stamp", "stamp-fail"):
+        # what iructl does after a push: write the tenant's new updated_at into the item's info file
+        for info in Path(os.getcwd(), "profiles").glob("*/info.*"):
+            text = info.read_text()
+            pushed = [a[len("--id=") :] for a in sys.argv if a.startswith("--id=")]
+            if pushed and pushed[0] in text and "2026-11-01T10:00:00Z" in text:
+                info.write_text(text.replace("2026-11-01T10:00:00Z", "2026-12-09T11:56:54Z"))
+        print("pushed")
+        sys.exit(3 if mode == "stamp-fail" else 0)
     else:
         print("pushed")
     """
@@ -67,6 +76,8 @@ class Scenario:
         monkeypatch.setenv(MCP_KEY_ENV, "sk_live:must-not-reach-iructl")
         self.live = live
         self.repo = write_repo(tmp_path / "repo", live)
+        for key, value in (("user.name", "Test User"), ("user.email", "test@example.invalid")):
+            subprocess.run(["git", "-C", str(self.repo), "config", key, value], check=True)
         self.settings, self.tenant = make_settings(self.repo)
         self.tenant.iructl = IructlConfig(
             tenant_url="https://t.api.iru.com", token_ref="env:STRAYCTL_TEST_WRITE_TOKEN", enabled=True
@@ -385,10 +396,87 @@ async def test_output_is_sanitised_for_terminals(scenario):
     assert len(runner.clean_output("x" * 100_000, "")) < 5000
 
 
-async def test_a_repository_change_made_by_iructl_is_flagged(scenario):
+def git_out(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
+
+
+async def test_the_sync_record_iructl_leaves_is_committed_and_nothing_else(scenario):
+    scenario.mode("stamp")
+    before = git_out(scenario.repo, "rev-parse", "HEAD").strip()
+    request = await scenario.request()
+
+    outcome = await scenario.remediator.remediate(scenario.tenant, request)
+
+    assert outcome.ok and "recorded iructl's sync of this item as commit" in outcome.output
+    assert git_out(scenario.repo, "status", "--porcelain") == ""  # clean again: the next push is not blocked
+    assert git_out(scenario.repo, "rev-parse", "HEAD").strip() != before
+    assert git_out(scenario.repo, "rev-list", "--count", f"{before}..HEAD").strip() == "1"
+    assert git_out(scenario.repo, "log", "-1", "--format=%s").strip() == (
+        f"strayctl: record iructl sync for profile {WIFI_ID}"
+    )
+    assert git_out(scenario.repo, "log", "-1", "--format=%an <%ae>").strip() == "Test User <test@example.invalid>"
+    changed = git_out(scenario.repo, "show", "--name-only", "--format=").splitlines()
+    assert len(changed) == 1 and changed[0].startswith("profiles/") and "info." in changed[0]
+    assert "commit" in (scenario.audit()[0].output or "")
+
+
+async def test_nothing_is_committed_when_other_files_changed_too(scenario):
     scenario.mode("dirty")
+    before = git_out(scenario.repo, "rev-parse", "HEAD").strip()
+
     outcome = await scenario.remediator.remediate(scenario.tenant, await scenario.request())
-    assert outcome.ok and "repository changed" in outcome.output
+
+    assert outcome.ok and "nothing was committed" in outcome.output and "stray.txt" in outcome.output
+    assert git_out(scenario.repo, "rev-parse", "HEAD").strip() == before
+    assert "stray.txt" in git_out(scenario.repo, "status", "--porcelain")
+
+
+async def test_a_failed_push_never_commits(scenario):
+    scenario.mode("stamp-fail")
+    before = git_out(scenario.repo, "rev-parse", "HEAD").strip()
+
+    outcome = await scenario.remediator.remediate(scenario.tenant, await scenario.request())
+
+    assert not outcome.ok and "left uncommitted" in outcome.output
+    assert git_out(scenario.repo, "rev-parse", "HEAD").strip() == before
+    assert git_out(scenario.repo, "status", "--porcelain") != ""
+
+
+async def test_without_a_git_identity_the_push_stands_and_the_user_is_told(scenario, monkeypatch, tmp_path):
+    for key in ("user.name", "user.email"):
+        subprocess.run(["git", "-C", str(scenario.repo), "config", "--unset", key], check=True)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scenario.mode("stamp")
+    before = git_out(scenario.repo, "rev-parse", "HEAD").strip()
+
+    outcome = await scenario.remediator.remediate(scenario.tenant, await scenario.request())
+
+    assert outcome.ok and "user.name is not set" in outcome.output and "Commit it yourself" in outcome.output
+    assert git_out(scenario.repo, "rev-parse", "HEAD").strip() == before
+    assert scenario.audit()[0].status == "succeeded"
+
+
+async def test_repository_hooks_and_signing_cannot_interfere_with_the_record(scenario):
+    hook = scenario.repo / ".git" / "hooks" / "pre-commit"
+    marker = scenario.repo.parent / "hook-ran"
+    hook.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+    hook.chmod(0o755)
+    subprocess.run(["git", "-C", str(scenario.repo), "config", "commit.gpgsign", "true"], check=True)
+    scenario.mode("stamp")
+
+    outcome = await scenario.remediator.remediate(scenario.tenant, await scenario.request())
+
+    assert outcome.ok and "recorded iructl's sync" in outcome.output
+    assert not marker.exists()  # the hook never ran
+
+
+async def test_a_push_that_changes_nothing_commits_nothing(scenario):
+    before = git_out(scenario.repo, "rev-parse", "HEAD").strip()
+    outcome = await scenario.remediator.remediate(scenario.tenant, await scenario.request())
+    assert outcome.ok and "[repository" not in outcome.output
+    assert git_out(scenario.repo, "rev-parse", "HEAD").strip() == before
 
 
 def test_a_remediation_left_started_is_marked_failed_on_restart(scenario):

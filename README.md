@@ -240,7 +240,13 @@ How a push goes:
    if the commit moved since the scan, or if either version differs from what you saw. Nothing is pushed in that case.
 3. It writes an audit row (who, what, which commit, both hashes), then runs `iructl <type> push` with the write token
    passed in the environment, never on the command line. The row is completed with the exit code and the redacted output.
-4. It starts a new scan so you can see whether the item is now in sync. The tenant page lists recent changes.
+4. iructl writes the tenant's new `updated_at` and a sync hash back into the item's files in your repo. Stray Control
+   commits exactly that, with the message `strayctl: record iructl sync for <type> <id>`, so the next push is not
+   blocked by an unclean tree. It does this only after a successful push, only if every changed file is inside that
+   item's folder, with your own git identity (`user.name` and `user.email` must be set), with hooks and signing off, and
+   it never pushes. If anything else changed, or git cannot commit, nothing is committed and the result says what to
+   run.
+5. It starts a new scan so you can see whether the item is now in sync. The tenant page lists recent changes.
 
 What it will not do: push anything that is not a repo item with a valid UUID, run `--all`, delete anything,
 assign Blueprints, import, or push while a scan or another push is running for that tenant. Only the latest
