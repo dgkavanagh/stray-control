@@ -223,3 +223,30 @@ async def test_security_headers_and_no_third_party_docs(drifted):
         assert (await c.get("/api/tenants")).headers["cache-control"] == "no-store"
         for path in ("/api/docs", "/api/openapi.json", "/docs", "/redoc"):
             assert "swagger" not in (await c.get(path)).text.lower()
+
+
+async def test_only_loopback_host_names_are_accepted(drifted):
+    """DNS-rebinding guard: a page must reach the API under a loopback name; 'testserver' is not one."""
+    settings, _, live = drifted
+    async with make_client(settings, live) as c:
+        for host, expected in (
+            ("127.0.0.1:8765", 200), ("localhost:8765", 200), ("[::1]:8765", 200),
+            ("testserver", 400), ("evil.example", 400), ("localhost.evil.example", 400), ("127.0.0.1.", 400),
+        ):  # fmt: skip
+            assert (await c.get("/api/health", headers={"host": host})).status_code == expected, host
+
+
+async def test_odd_paths_fall_back_to_the_ui_not_a_500(drifted, tmp_path, monkeypatch):
+    from stray_control.api import app as app_module
+
+    web = tmp_path / "web"
+    (web / "assets").mkdir(parents=True)
+    (web / "index.html").write_text("<!doctype html>ui")
+    (web / "favicon.svg").write_text("<svg/>")
+    monkeypatch.setattr(app_module, "WEB_DIR", web)
+    settings, _, live = drifted
+    async with make_client(settings, live) as c:
+        for path in ("/%00", "/a%00b", "/" + "x" * 5000, "/..%2f..%2f..%2fetc/passwd", "/tenants/test"):
+            r = await c.get(path)
+            assert r.status_code == 200 and r.text == "<!doctype html>ui", path
+        assert (await c.get("/favicon.svg")).text == "<svg/>"
