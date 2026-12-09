@@ -22,6 +22,7 @@ tenants:
       tenant_url: https://<tenant>.api.eu.iru.com
       token_ref: "prompt:iructl API token"
       # token_ref: "op://Engineering/Iru dev iructl/credential"
+      enabled: false               # remediation never runs unless this is true
 
     repo:
       path: ~/iru-config           # the folder created with: iructl new ~/iru-config

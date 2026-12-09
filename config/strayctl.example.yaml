@@ -36,6 +36,7 @@ tenants:
       tenant_url: https://dev-tenant.api.iru.com
       token_ref: env:IRU_DEV_IRUCTL_TOKEN
       # token_ref: "op://Engineering/Iru dev iructl/credential"
+      enabled: false           # remediation never runs unless this is true; tenant_url must be an Iru host
     repo:
       path: ~/iru-config
 
