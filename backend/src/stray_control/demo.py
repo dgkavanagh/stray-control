@@ -84,8 +84,8 @@ def _tenant(name: str, env: str, approval: str) -> TenantConfig:
     return TenantConfig.model_validate(
         {
             "name": name, "environment": env, "approval": approval, "preview": True,
-            "mcp": {"url": "https://demo.invalid/mcp", "profile_id": "demo", "api_key_ref": "env:DEMO_UNUSED"},
-            "iructl": {"tenant_url": "https://demo.invalid", "token_ref": "env:DEMO_UNUSED"},
+            "mcp": {"url": "https://demo.api.iru.com/mcp", "profile_id": "demo", "api_key_ref": "env:DEMO_UNUSED"},
+            "iructl": {"tenant_url": "https://demo.api.iru.com", "token_ref": "env:DEMO_UNUSED"},
             "repo": {"path": "."},
             **({"github": GITHUB} if approval == "pull_request" else {}),
         }

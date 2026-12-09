@@ -52,3 +52,31 @@ class FindingRecord(SQLModel, table=True):
     live_hash: str | None = None
     live_updated_at: str | None = None
     diffs: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+
+
+class RemediationStatus:
+    STARTED = "started"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class RemediationRecord(SQLModel, table=True):
+    """Audit log of writes to a tenant. Never pruned; written before the write starts."""
+
+    __tablename__ = "remediation"
+
+    id: int | None = Field(default=None, primary_key=True)
+    tenant: str = Field(index=True)
+    principal: str
+    started_at: datetime = Field(default_factory=utcnow, index=True)
+    finished_at: datetime | None = None
+    status: str = Field(default=RemediationStatus.STARTED, index=True)
+    resource_type: str
+    item_id: str
+    action: str
+    argv: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))  # never holds a secret
+    repo_commit: str | None = None
+    repo_hash: str | None = None
+    live_hash: str | None = None
+    exit_code: int | None = None
+    output: str | None = None  # redacted, sanitised, truncated

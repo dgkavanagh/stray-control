@@ -183,6 +183,15 @@ class IructlConfig(BaseModel):
 
     tenant_url: str = Field(description="https://<tenant>.api.iru.com")
     token_ref: str = Field(description="Secret ref for the iructl API token")
+    enabled: bool = Field(default=False, description="Allow remediation (writes to the tenant). Off unless set.")
+
+    @field_validator("tenant_url")
+    @classmethod
+    def https_iru_host(cls, v: str) -> str:
+        # The write token is sent to this URL, so it must be an Iru API host (no proxy opt-out for writes).
+        if not v.startswith("https://") or not is_iru_host(v):
+            raise ValueError("iructl tenant_url must be an https URL on an Iru host (*.iru.com, *.kandji.io)")
+        return v
 
 
 _GIT_URL = re.compile(

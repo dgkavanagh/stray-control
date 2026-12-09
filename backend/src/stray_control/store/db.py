@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, col, create_engine, select
 
 from ..drift.models import ScanResult, Status
-from .models import FindingRecord, ScanRecord, ScanStatus, utcnow
+from .models import FindingRecord, RemediationRecord, RemediationStatus, ScanRecord, ScanStatus, utcnow
 
 
 def _private_sqlite_file(path: str) -> None:
@@ -90,6 +90,35 @@ class Store:
         self.prune(tenant)
         return record
 
+    def start_remediation(self, record: RemediationRecord) -> RemediationRecord:
+        with self.session() as s:
+            s.add(record)
+            s.commit()
+            return record
+
+    def finish_remediation(self, record_id: int, *, ok: bool, exit_code: int | None, output: str) -> None:
+        with self.session() as s:
+            record = s.get(RemediationRecord, record_id)
+            if record is None:
+                return
+            record.status = RemediationStatus.SUCCEEDED if ok else RemediationStatus.FAILED
+            record.finished_at = utcnow()
+            record.exit_code = exit_code
+            record.output = output
+            s.add(record)
+            s.commit()
+
+    def list_remediations(self, tenant: str, *, limit: int = 50) -> list[RemediationRecord]:
+        with self.session() as s:
+            return list(
+                s.exec(
+                    select(RemediationRecord)
+                    .where(RemediationRecord.tenant == tenant)
+                    .order_by(col(RemediationRecord.id).desc())
+                    .limit(limit)
+                ).all()
+            )
+
     def prune(self, tenant: str) -> int:
         """Delete a tenant's scans (and their findings) beyond the newest ``retain_scans``. Returns how many."""
         if self.retain_scans <= 0:
@@ -127,6 +156,18 @@ class Store:
                 record.status = ScanStatus.FAILED
                 record.finished_at = utcnow()
                 record.errors = ["Interrupted: the server stopped before this scan finished"]
+                s.add(record)
+            s.commit()
+            return len(stale)
+
+    def fail_interrupted_remediations(self) -> int:
+        """A remediation still 'started' after a restart has an unknown outcome: say so, do not hide it."""
+        with self.session() as s:
+            stale = s.exec(select(RemediationRecord).where(RemediationRecord.status == RemediationStatus.STARTED)).all()
+            for record in stale:
+                record.status = RemediationStatus.FAILED
+                record.finished_at = utcnow()
+                record.output = "Interrupted: the server stopped during this remediation; the tenant may have changed"
                 s.add(record)
             s.commit()
             return len(stale)
