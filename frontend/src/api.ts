@@ -28,6 +28,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // Required by the server on state-changing requests (a foreign web page cannot send it).
     headers: {
       "X-Strayctl": "1",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(sessionToken() ? { Authorization: `Bearer ${sessionToken()}` } : {}),
       ...init?.headers,
     },
@@ -46,7 +47,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const get = <T,>(path: string) => request<T>(path);
-export const post = <T,>(path: string) => request<T>(path, { method: "POST" });
+export const post = <T,>(path: string, body?: unknown) =>
+  request<T>(path, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
 export function query(params: Record<string, string | string[] | number | boolean | undefined>): string {
   const search = new URLSearchParams();

@@ -1,5 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useApi } from "../api";
+import RemediationPanel from "../components/RemediationPanel";
 import { Callout, Empty, ErrorNote, Field, Loading, StatusBadge, When, show } from "../components/bits";
 import DiffView from "../components/DiffView";
 import { TYPE_LABEL, type FieldDiff, type FindingDetail } from "../types";
@@ -14,7 +15,7 @@ const ACTION_TEXT: Record<string, string> = {
 
 export default function FindingView() {
   const { id } = useParams();
-  const { data: f, error, loading } = useApi<FindingDetail>(`/api/findings/${id}`);
+  const { data: f, error, loading, reload } = useApi<FindingDetail>(`/api/findings/${id}`);
   if (loading && !f) return <Loading what="finding" />;
   if (!f) return <ErrorNote error={error ?? "Finding not found"} />;
 
@@ -87,7 +88,11 @@ export default function FindingView() {
 
       {content.map((d) => <ContentDiff key={d.path} diff={d} tenant={f.tenant} />)}
 
-      <Callout kind="note" title="This view is read-only.">Nothing here changes the tenant. Fix the item in your MDM or in the repo, then scan again.</Callout>
+      {f.remediation.offered ? (
+        <RemediationPanel f={f} onChanged={reload} />
+      ) : (
+        <Callout kind="note" title="Nothing to push.">This finding has no automatic action. Fix the item in your MDM or in the repo, then scan again.</Callout>
+      )}
     </>
   );
 }
