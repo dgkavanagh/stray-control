@@ -149,6 +149,14 @@ To build a wheel to copy to another machine: build the UI first, then `cd backen
 strayctl --config ~/strayctl.yaml serve` (bump `version` in `backend/pyproject.toml` on each rebuild so uvx does
 not reuse a cached copy).
 
+`pyproject.toml` only bounds dependency versions (`>=x,<next major`), so a plain `uvx --from <wheel>` resolves the
+newest allowed releases at install time. To install exactly the versions tested in CI (`uv.lock`), export them
+next to the wheel and pass them as constraints:
+```sh
+(cd backend && uv export --frozen --no-dev --no-emit-project --no-hashes -o dist/constraints.txt)
+uvx --python 3.12 --constraints constraints.txt --from ./stray_control-<version>-py3-none-any.whl strayctl --help
+```
+
 ## Phase 0: discover your tenant's MCP tools
 1. In Iru, go to **Access > API tokens > Add Token**, turn on **Enable MCP**, and grant **GET permissions
    only** for Library items (custom profiles, scripts, apps), Blueprints and Self Service categories.
@@ -199,6 +207,16 @@ prove a token is read-only. Two independent controls apply:
 
 `readonly_enforcement` per tenant: `mapped` (default), `all` (refuse if the server lists any write tool;
 for servers that filter their tool list by permission), or `warn` (not recommended).
+
+**Where the key can go.** The MCP key is only sent to Iru hosts (`*.iru.com`, `*.kandji.io`). Any other `url`
+fails with a clear error before the key is read. For a proxy you control, set `allow_custom_host: true` under
+`mcp:` (or pass `--allow-custom-host` to `discover`). When `strayctl` picks up `./strayctl.yaml` from the
+current folder (no `--config` or `STRAYCTL_CONFIG`), it says so on stderr: a config decides where secrets are
+read from, so only run `strayctl` in folders you trust, or always pass `--config`.
+
+**Rate budget.** `rate_budget_per_hour` is shared by every scan of the same MCP endpoint in a running process,
+so repeated scans (web or CLI) can't each take a fresh burst. If the budget is spent, a scan waits for it to
+refill instead of failing. The smallest budget configured for an endpoint applies.
 
 ## Scan
 ```sh

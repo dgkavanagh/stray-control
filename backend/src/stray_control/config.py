@@ -16,14 +16,26 @@ Secrets are never written in the config file itself. Each credential is a *refer
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, Field, PrivateAttr, SecretStr, ValidationError, field_validator, model_validator
+
+log = logging.getLogger(__name__)
+
+# The MCP key is sent to whatever host the config names, so only Iru's domains are accepted by default.
+IRU_HOST_SUFFIXES = ("iru.com", "kandji.io")
+
+
+def is_iru_host(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    return any(host == suffix or host.endswith("." + suffix) for suffix in IRU_HOST_SUFFIXES)
 
 
 class Mode(StrEnum):
@@ -127,6 +139,16 @@ def resolve_secret(ref: str) -> SecretStr:
     return SecretStr(value)
 
 
+def check_mcp_destination(config: McpConfig) -> None:
+    """Refuse to send the MCP key to a host that is not Iru's (call BEFORE resolving the secret)."""
+    if not config.allow_custom_host and not is_iru_host(config.url):
+        host = urlsplit(config.url).hostname or "?"
+        raise ConfigError(
+            f"MCP url host '{host}' is not an Iru host (*.iru.com, *.kandji.io), so the MCP key will not be sent "
+            "there. Check the url in your config; for a proxy you control set 'allow_custom_host: true'."
+        )
+
+
 class McpConfig(BaseModel):
     """Read-only live-state access through the Iru MCP server."""
 
@@ -140,6 +162,8 @@ class McpConfig(BaseModel):
     #                     filter their tool list by token permission).
     #   warn              log write-capable mapped tools but continue (not recommended).
     readonly_enforcement: Literal["mapped", "all", "warn"] = "mapped"
+    # The key is only ever sent to Iru hosts (iru.com, kandji.io). Set this for a proxy or test double you control.
+    allow_custom_host: bool = False
 
     @field_validator("readonly_enforcement", mode="before")
     @classmethod
@@ -254,6 +278,7 @@ _ENV_OVERRIDES = {"mode", "host", "port", "database_url", "data_dir", "tool_map"
 def load_settings(path: Path | None = None) -> Settings:
     """Load settings from YAML, then apply STRAYCTL_* environment overrides."""
     explicit = path is not None or "STRAYCTL_CONFIG" in os.environ
+    from_cwd = not explicit
     path = (path or Path(os.environ.get("STRAYCTL_CONFIG", "strayctl.yaml"))).expanduser()
     data: dict = {}
     if path.exists():
@@ -274,4 +299,7 @@ def load_settings(path: Path | None = None) -> Settings:
     except ValidationError as error:
         raise ConfigError(f"{path} has invalid settings:\n{error}") from error
     settings._source = path.resolve() if path.exists() else None
+    if from_cwd and settings._source is not None:
+        # A config decides where secrets are read from and sent, so make an implicit pick-up visible.
+        log.warning("Using %s (found in the current folder). Pass --config to choose another.", settings._source)
     return settings

@@ -497,3 +497,120 @@ def test_repo_reader_allows_symlinks_inside_the_repo(tmp_path):
     script.symlink_to(real)
     snap = RepoReader(repo).snapshot([ResourceType.SCRIPT])
     assert snap.errors == [] and snap.members[ResourceType.SCRIPT]
+
+
+# --- key destination, implicit config, shared rate budget (F-04, F-12) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "ok"),
+    [
+        ("https://acme.connect.iru.com/mcp-server/connector/kandji/tools", True),
+        ("https://acme.connect.eu.iru.com/mcp", True),
+        ("https://acme.kandji.io/x", True),
+        ("https://iru.com.evil.example/x", False),
+        ("https://evil-iru.com/x", False),
+        ("https://evil.example/acme.connect.iru.com", False),
+        ("https://acme.connect.iru.com@evil.example/x", False),
+        ("https://127.0.0.1/x", False),
+    ],
+)
+def test_mcp_key_is_only_sent_to_iru_hosts(url, ok):
+    from stray_control.config import ConfigError, McpConfig, check_mcp_destination
+
+    cfg = McpConfig(url=url, profile_id="p", api_key_ref="env:X")
+    if ok:
+        check_mcp_destination(cfg)
+    else:
+        with pytest.raises(ConfigError, match="not an Iru host"):
+            check_mcp_destination(cfg)
+        check_mcp_destination(cfg.model_copy(update={"allow_custom_host": True}))
+
+
+async def test_foreign_host_is_refused_before_the_secret_is_read(monkeypatch):
+    from stray_control.config import ConfigError, McpConfig
+
+    monkeypatch.setenv("T_KEY", "sk_live:CANARY")
+    cfg = McpConfig(url="https://evil.example/mcp", profile_id="p", api_key_ref="env:T_KEY")
+    seen: list = []
+    client = LiveClient(ToolMap(operations={}), config=cfg, http_transport=_mock_http(200, "{}", seen))
+    with pytest.raises(ConfigError):
+        async with client:
+            pass
+    assert seen == [] and client._secret is None  # nothing was sent and the key was never resolved
+
+
+def test_implicit_config_pickup_is_announced(tmp_path, monkeypatch, caplog):
+    from stray_control.config import load_settings
+
+    (tmp_path / "strayctl.yaml").write_text("tenants: []\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("STRAYCTL_CONFIG", raising=False)
+    with caplog.at_level("WARNING"):
+        load_settings()
+    assert "found in the current folder" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        load_settings(tmp_path / "strayctl.yaml")
+    assert caplog.text == ""
+
+
+def test_rate_budget_is_shared_per_endpoint(monkeypatch):
+    from stray_control.config import McpConfig
+    from stray_control.live import mcp_client
+
+    monkeypatch.setattr(mcp_client, "_LIMITERS", {})
+
+    def client(url: str, per_hour: int = 1000) -> LiveClient:
+        cfg = McpConfig(url=url, profile_id="p", api_key_ref="env:X")
+        return LiveClient(ToolMap(operations={}), config=cfg, rate_per_hour=per_hour)
+
+    first, second = client("https://a.connect.iru.com/mcp"), client("https://a.connect.iru.com/mcp", 500)
+    assert first.limiter is second.limiter  # a new scan does not get a fresh burst
+    assert first.limiter.rate == pytest.approx(500 / 3600)  # the smallest configured budget wins
+    assert client("https://b.connect.iru.com/mcp").limiter is not first.limiter
+    assert client("https://a.connect.iru.com/mcp", 5000).limiter.rate == pytest.approx(500 / 3600)  # never raised
+
+
+async def test_scan_call_counts_stay_per_scan_with_a_shared_limiter(tmp_path, live, make_settings):
+    from stray_control.scan import scan_tenant
+
+    settings, tenant = make_settings(write_repo(tmp_path / "repo", live))
+    first = await scan_tenant(settings, tenant, server=fake_iru_mcp(live))
+    second = await scan_tenant(settings, tenant, server=fake_iru_mcp(live))
+    assert first.mcp_calls == second.mcp_calls > 0
+
+
+# --- dependencies (F-09) ------------------------------------------------------------------------------------
+
+
+def test_every_directly_imported_package_is_declared():
+    """Importing a package that only arrives transitively (as httpx2 once did) breaks when it stops doing so."""
+    import ast
+    import re
+    import sys
+    import tomllib
+    from importlib.metadata import packages_distributions
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    declared = {re.split(r"[\[<>=~! ]", d, maxsplit=1)[0].lower().replace("_", "-") for d in project["dependencies"]}
+    owners = packages_distributions()
+    optional = {"keyring"}  # documented optional dependency, imported lazily
+    missing = set()
+    for file in (root / "src" / "stray_control").rglob("*.py"):
+        for node in ast.walk(ast.parse(file.read_text())):
+            names = (
+                [a.name for a in node.names] if isinstance(node, ast.Import)
+                else [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module
+                else []
+            )  # fmt: skip
+            for name in names:
+                top = name.split(".")[0]
+                if top in sys.stdlib_module_names or top in {"stray_control"} | optional:
+                    continue
+                dists = {d.lower().replace("_", "-") for d in owners.get(top, [top])}
+                if not dists & declared:
+                    missing.add(f"{top} (used in {file.name})")
+    assert not missing, f"imported but not declared in pyproject dependencies: {sorted(missing)}"

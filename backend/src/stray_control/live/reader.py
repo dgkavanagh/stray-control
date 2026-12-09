@@ -71,7 +71,7 @@ class LiveReader:
                 log.exception("Reading Blueprint assignments failed")
                 snap.errors.append(f"assignments: {error}")
                 snap.assignments = None
-        snap.mcp_calls = self.client.limiter.calls
+        snap.mcp_calls = self.client.calls
         return snap
 
     async def _read_type(self, rtype: ResourceType) -> dict[str, BaseModel]:

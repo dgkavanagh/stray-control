@@ -21,7 +21,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.types import CallToolResult, TextContent, Tool
 
-from ..config import McpConfig, resolve_secret
+from ..config import McpConfig, check_mcp_destination, resolve_secret
 from ..textsafe import sanitize
 from .tool_map import Envelope, Operation, ToolMap, dig
 
@@ -134,6 +134,24 @@ class RateLimiter:
                 await asyncio.sleep((1 - self.tokens) / self.rate)
 
 
+_LIMITERS: dict[str, RateLimiter] = {}
+
+
+def shared_limiter(url: str, per_hour: int) -> RateLimiter:
+    """One limiter per MCP endpoint for the whole process.
+
+    Iru's request limit is shared by the tenant, so every scan of an endpoint (web, CLI, any tenant entry that
+    points at it) draws from the same bucket instead of getting a fresh burst each time. The smallest
+    configured budget wins.
+    """
+    limiter = _LIMITERS.get(url)
+    if limiter is None:
+        limiter = _LIMITERS[url] = RateLimiter(per_hour)
+    elif per_hour < limiter.rate * 3600:
+        limiter.rate = per_hour / 3600.0
+    return limiter
+
+
 def parse_tool_result(result: CallToolResult, tool: str) -> Any:
     """Extract JSON from a tool result: structured content first, else JSON in text blocks."""
     text = "\n".join(block.text for block in result.content if isinstance(block, TextContent))
@@ -179,7 +197,9 @@ class LiveClient:
         self.tool_map = tool_map
         self.config = config
         self._server = server
-        self.limiter = RateLimiter(rate_per_hour)
+        # Real connections share one budget per endpoint; in-process test servers get their own.
+        self.limiter = shared_limiter(config.url, rate_per_hour) if config is not None else RateLimiter(rate_per_hour)
+        self.calls = 0  # this client's own count (the shared limiter's count spans scans)
         self._stack: AsyncExitStack | None = None
         self._client: Client | None = None
         self.tools: list[Tool] = []
@@ -209,6 +229,7 @@ class LiveClient:
             server = self._server
             if server is None:
                 assert self.config is not None
+                check_mcp_destination(self.config)
                 key = resolve_secret(self.config.api_key_ref).get_secret_value().strip()
                 self._secret = key
                 if not key.startswith("sk_live:"):
@@ -306,6 +327,7 @@ class LiveClient:
             raise ReadOnlyViolation(f"Refusing to call '{tool}': it looks like a write tool")
         for attempt in range(4):
             await self.limiter.acquire()
+            self.calls += 1
             result = await self._client.call_tool(tool, arguments or {})
             raw = parse_tool_result(result, tool)
             try:
