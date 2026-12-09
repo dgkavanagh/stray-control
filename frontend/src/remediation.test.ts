@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canConfirm, panelView, shortHash } from "./remediation";
+import { canConfirm, panelView, resultSummary, shortHash } from "./remediation";
 import type { RemediationPlan, RemediationResult } from "./types";
 
 const plan = (over: Partial<RemediationPlan> = {}): RemediationPlan => ({
@@ -40,7 +40,7 @@ describe("shortHash", () => {
 });
 
 describe("panelView", () => {
-  const result: RemediationResult = { id: 1, ok: true, exit_code: 0, output: "pushed", rescan_id: 7 };
+  const result: RemediationResult = { id: 1, ok: true, exit_code: 0, output: "pushed", ran: true, rescan_id: 7 };
   it("shows the form for an eligible plan and the reason for an ineligible one", () => {
     expect(panelView(plan(), null)).toBe("form");
     expect(panelView(plan({ eligible: false, reason: "A scan is running; wait for it to finish." }), null)).toBe("blocked");
@@ -49,5 +49,23 @@ describe("panelView", () => {
     const rescanning = plan({ eligible: false, reason: "A scan is running; wait for it to finish." });
     expect(panelView(rescanning, result)).toBe("result");
     expect(panelView(plan(), result)).toBe("result");
+  });
+});
+
+describe("resultSummary", () => {
+  const base: RemediationResult = { id: 1, ok: true, exit_code: 0, output: "", ran: true, rescan_id: 2 };
+  it("reports success", () => {
+    expect(resultSummary(base).kind).toBe("ok");
+  });
+  it("says nothing was sent when iructl never ran", () => {
+    const text = resultSummary({ ...base, ok: false, exit_code: null, ran: false, rescan_id: null });
+    expect(text.kind).toBe("error");
+    expect(text.title).toBe("Nothing was sent to the tenant.");
+    expect(text.text).not.toMatch(/partly changed/);
+  });
+  it("warns that the tenant may have changed after a real failure", () => {
+    const text = resultSummary({ ...base, ok: false, exit_code: 3 });
+    expect(text.title).toContain("exit 3");
+    expect(text.text).toMatch(/partly changed/);
   });
 });

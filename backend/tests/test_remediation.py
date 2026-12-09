@@ -176,7 +176,7 @@ def test_iructl_tenant_url_must_be_an_iru_host():
 async def test_push_runs_iructl_with_a_fixed_argv_and_a_minimal_environment(scenario):
     outcome = await scenario.remediator.remediate(scenario.tenant, await scenario.request())
 
-    assert outcome.ok and outcome.exit_code == 0 and "pushed" in outcome.output
+    assert outcome.ok and outcome.exit_code == 0 and "pushed" in outcome.output and outcome.ran
     call = scenario.called()
     assert call is not None
     root = str(scenario.repo.resolve())
@@ -255,6 +255,11 @@ async def test_refuses_pull_request_tenants(scenario):
     scenario.tenant.github = GithubConfig(repository="o/r", token_ref="env:X")
     scenario.tenant.approval = ApprovalMode.PULL_REQUEST
     await assert_refused(scenario, await scenario.request(), "pull-request")
+
+
+async def test_refuses_a_write_token_that_would_have_to_be_typed(scenario):
+    scenario.tenant.iructl.token_ref = "prompt:iructl API token"
+    await assert_refused(scenario, await scenario.request(), "prompt:")
 
 
 @pytest.mark.parametrize("action", [Action.ASSIGN, Action.IMPORT, Action.NONE])
@@ -350,7 +355,7 @@ async def test_a_failing_iructl_is_audited_with_its_exit_code(scenario):
     scenario.mode("fail")
     outcome = await scenario.remediator.remediate(scenario.tenant, await scenario.request())
 
-    assert not outcome.ok and outcome.exit_code == 3
+    assert not outcome.ok and outcome.exit_code == 3 and outcome.ran
     (row,) = scenario.audit()
     assert row.status == "failed" and row.exit_code == 3 and "boom" in (row.output or "")
 
@@ -359,9 +364,11 @@ async def test_an_unresolvable_token_is_audited_and_nothing_runs(scenario, monke
     monkeypatch.delenv("STRAYCTL_TEST_WRITE_TOKEN")
     outcome = await scenario.remediator.remediate(scenario.tenant, await scenario.request())
 
-    assert not outcome.ok and scenario.called() is None
+    assert not outcome.ok and not outcome.ran and scenario.called() is None
+    assert "nothing was sent to the tenant" in outcome.output
     (row,) = scenario.audit()
     assert row.status == "failed" and "STRAYCTL_TEST_WRITE_TOKEN" in (row.output or "")
+    assert "nothing was sent" in (row.output or "")
 
 
 async def test_a_hung_iructl_is_stopped_and_recorded(scenario, monkeypatch):

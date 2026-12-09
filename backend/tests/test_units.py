@@ -769,3 +769,59 @@ def test_old_scans_are_pruned_per_tenant():
         record = keep_all.start_scan("a")
         keep_all.complete_scan(record.id, demo_result("a", drifted=False, started=datetime.now(UTC)))
     assert keep_all.list_scans("a")[1] == 4
+
+
+# --- strict config -----------------------------------------------------------------------------------------
+
+
+def _tenant_dict(**extra):
+    return {
+        "name": "t",
+        "mcp": {"url": "https://t.connect.iru.com/mcp", "profile_id": "p", "api_key_ref": "env:K"},
+        "iructl": {"tenant_url": "https://t.api.iru.com", "token_ref": "env:T"},
+        "repo": {"path": "/tmp"},
+        **extra,
+    }
+
+
+def test_a_dotted_key_is_an_error_that_explains_yaml_nesting(tmp_path):
+    """``iructl.enabled: true`` is one key with a dot in YAML. It used to be ignored, leaving remediation off."""
+    import yaml
+
+    from stray_control.config import ConfigError, load_settings
+
+    config = tmp_path / "strayctl.yaml"
+    config.write_text(yaml.safe_dump({"tenants": [_tenant_dict(**{"iructl.enabled": True})]}))
+    with pytest.raises(ConfigError) as caught:
+        load_settings(config)
+    message = str(caught.value)
+    assert "tenants.0.iructl.enabled" in message and "one key containing a dot" in message
+    assert "'iructl:' line" in message and "'enabled:' indented" in message
+
+
+def test_unknown_keys_are_rejected_at_every_level_without_echoing_their_values(tmp_path):
+    import yaml
+
+    from stray_control.config import ConfigError, load_settings
+
+    tenant = _tenant_dict(mcpp={"oops": 1})
+    tenant["iructl"]["enable"] = "sk_live:SHOULD-NOT-BE-PRINTED"
+    config = tmp_path / "strayctl.yaml"
+    config.write_text(yaml.safe_dump({"tenants": [tenant], "port_number": 1}))
+    with pytest.raises(ConfigError) as caught:
+        load_settings(config)
+    message = str(caught.value)
+    assert "tenants.0.mcpp" in message and "tenants.0.iructl.enable" in message and "port_number" in message
+    assert "SHOULD-NOT-BE-PRINTED" not in message and "input_value" not in message
+
+
+def test_the_shipped_example_configs_still_load():
+    from pathlib import Path
+
+    import yaml
+
+    from stray_control.config import Settings
+
+    root = Path(__file__).resolve().parents[2] / "config"
+    for name in ("strayctl.example.yaml", "strayctl.dev-template.yaml"):
+        Settings.model_validate(yaml.safe_load((root / name).read_text()))

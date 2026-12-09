@@ -74,6 +74,7 @@ export interface RemediationResult {
   ok: boolean;
   exit_code: number | null;
   output: string;
+  ran: boolean;
   rescan_id: number | null;
 }
 

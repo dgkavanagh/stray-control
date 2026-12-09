@@ -44,6 +44,17 @@ PASSTHROUGH_ENV = ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_P
 DEFAULT_COMMAND = (sys.executable, "-m", "iructl")  # the iructl installed next to this program, not one on PATH
 
 
+PROMPT_TOKEN_MESSAGE = (
+    "The write token uses a prompt: reference, which needs a terminal and cannot be asked for by the web app. "
+    "Use env:, file:, keyring: or op:// in iructl.token_ref."
+)
+
+
+def token_needs_terminal(tenant: TenantConfig) -> bool:
+    """True when the write token would have to be typed at a terminal. Looks at the scheme only, never the value."""
+    return tenant.iructl.token_ref.startswith("prompt:")
+
+
 class RemediationRefused(Exception):
     """The request was not run. ``conflict`` marks a state mismatch (HTTP 409) rather than a bad request (422)."""
 
@@ -71,6 +82,7 @@ class RemediationOutcome:
     ok: bool
     exit_code: int | None
     output: str
+    ran: bool = True  # False when iructl was never started (for example the write token could not be read)
 
 
 def build_argv(
@@ -142,6 +154,8 @@ class Remediator:
             raise RemediationRefused(f"Remediation is not enabled for '{tenant.name}' (set iructl.enabled: true)")
         if tenant.approval is not ApprovalMode.DIRECT:
             raise RemediationRefused(f"'{tenant.name}' uses pull-request approval; direct remediation is refused")
+        if token_needs_terminal(tenant):
+            raise RemediationRefused(PROMPT_TOKEN_MESSAGE)
         if request.action not in ALLOWED_ACTIONS:
             raise RemediationRefused(f"The '{request.action}' action cannot be run automatically")
         try:
@@ -174,21 +188,29 @@ class Remediator:
 
         # 4. only now the token is read, and only to hand it to the child
         token = ""
+        ran = False
         home = Path(tempfile.mkdtemp(prefix="strayctl-home-"))
         try:
             try:
                 token = (await asyncio.to_thread(resolve_secret, tenant.iructl.token_ref)).get_secret_value()
-                code, output = await self._run(argv, child_env(token, tenant.iructl.tenant_url, home), root)
-            except Exception as error:  # noqa: BLE001 - whatever happened must end up in the audit record
-                log.exception("remediation %s failed before or while running iructl", record.id)
-                code, output = None, f"{type(error).__name__}: {error}"
+            except Exception as error:  # noqa: BLE001 - recorded in the audit row below
+                log.warning("remediation %s: the write token could not be read (%s)", record.id, type(error).__name__)
+                code = None
+                output = f"The write token could not be read, so nothing was sent to the tenant. {error}"
+            else:
+                ran = True  # from here on the tenant may have changed, whatever happens next
+                try:
+                    code, output = await self._run(argv, child_env(token, tenant.iructl.tenant_url, home), root)
+                except Exception as error:  # noqa: BLE001 - whatever happened must end up in the audit record
+                    log.exception("remediation %s failed while running iructl", record.id)
+                    code, output = None, f"{type(error).__name__}: {error}"
             output = clean_output(output, token)
             ok = code == 0
             # iructl was told not to touch git, but say so if the repo changed anyway.
             if ok and await asyncio.to_thread(self._repo_changed, root, request.repo_commit):
                 output += "\n[note: the repository changed during the push; check git status]"
             await asyncio.to_thread(self.store.finish_remediation, record.id, ok=ok, exit_code=code, output=output)
-            return RemediationOutcome(record.id, ok, code, output)
+            return RemediationOutcome(record.id, ok, code, output, ran)
         finally:
             shutil.rmtree(home, ignore_errors=True)
 

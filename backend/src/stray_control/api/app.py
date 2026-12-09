@@ -247,11 +247,12 @@ def create_app(
         except RemediationRefused as refused:
             raise HTTPException(409 if refused.conflict else 422, str(refused)) from refused
         rescan_id: int | None = None
-        with contextlib.suppress(ScanRefused):  # a fresh scan shows whether the item is now in sync
-            rescan_id = manager.start(tenant).id
+        if outcome.ran:  # a fresh scan shows whether the item is now in sync; if nothing ran, nothing changed
+            with contextlib.suppress(ScanRefused):
+                rescan_id = manager.start(tenant).id
         return RemediationResult(
             id=outcome.record_id, ok=outcome.ok, exit_code=outcome.exit_code, output=outcome.output,
-            rescan_id=rescan_id,
+            ran=outcome.ran, rescan_id=rescan_id,
         )  # fmt: skip
 
     @api.get("/tenants/{tenant}/remediations")
