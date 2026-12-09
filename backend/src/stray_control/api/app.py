@@ -23,7 +23,7 @@ from .schemas import FindingDetail, FindingSummary, Health, Page, ScanSummary, T
 
 log = logging.getLogger(__name__)
 
-LOCAL_HOSTS = ["127.0.0.1", "localhost", "[::1]", "testserver"]
+LOCAL_HOSTS = ["127.0.0.1", "localhost", "[::1]"]
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 CSRF_HEADER = "x-strayctl"
 # Everything is served from this origin: no third-party scripts, styles, fonts or frames.
@@ -192,9 +192,12 @@ def create_app(
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str) -> FileResponse:
             # Client-side routes fall back to index.html; real files (favicon etc.) are served as is.
-            candidate = (WEB_DIR / path).resolve()
-            if path and candidate.is_file() and WEB_DIR.resolve() in candidate.parents:
-                return FileResponse(candidate)
+            try:
+                candidate = (WEB_DIR / path).resolve()
+                if path and candidate.is_file() and WEB_DIR.resolve() in candidate.parents:
+                    return FileResponse(candidate)
+            except (ValueError, OSError):  # e.g. a NUL byte or an over-long name in the URL: not a file
+                pass
             return FileResponse(WEB_DIR / "index.html")
 
     return app
